@@ -30,6 +30,11 @@ the handbrake; here the window knows when a key is let go).
   4× multisampling, the edge lines as its EDGES, Spider Paint's lens (35° across the longer side) and start view, and the
   file's `view` (light, glow, edges, background, fog, camera). Side by side with Spider Paint's WebGL2 view the colours
   match to the pixel value. Each object has its own vertex buffer, made again only when it changes. The vertices are relative to the scene's middle, so a map in metres stays exact.
+- **Star maps as Spider Paint draws them:** the planets ray traced with their procedural surfaces, atmospheres and rings
+  (the engine's planet shader), the black holes by its small Schwarzschild ray tracer (the accretion disc above, below and
+  round the shadow, the photon ring, the Doppler side), the Milky Way's point cloud and the galaxies sampled from their
+  recipes while they are big on screen (spi3derr's port of `galaxyPoints`, the same points for the same seed), the glow of
+  every star, galaxy and hole. `spi3desker deepsky`.
 - **The workshop on top:** spi3derr's `App` with `gpu` set: it still makes its small software frame for the pointer (what
   is under the cursor), and draws its overlays (the cursor, the ticks, the tools, the edit mode's points and lines) on a
   layer at the window's resolution, so they are sharp.

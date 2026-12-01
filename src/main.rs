@@ -11,6 +11,7 @@ mod font;
 mod gl;
 mod gpu;
 mod platform;
+mod sky;
 
 use platform::Ev;
 use spi3derr::app::{self, App};
@@ -212,6 +213,7 @@ fn run(a: &mut App, w: usize, h: usize, shot: Option<&str>, frames: usize, start
         let pic = (cols * rows * 2).max(1) as f64;
         a.over_k = k.min((2.0e6 / pic).sqrt().floor().max(1.0) as usize);
         let g = a.draw(cols, rows);
+        r.dpr = scale;
         r.draw(a, &g, size, cell);
         drawn += 1;
         frames_at.push(Instant::now());

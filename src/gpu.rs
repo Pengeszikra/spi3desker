@@ -47,21 +47,19 @@ struct ObjGpu {
     center: V3,
 }
 
-struct Prog {
-    id: GLuint,
-    u: HashMap<&'static str, i32>,
+pub(crate) struct Prog {
+    pub id: GLuint,
+    pub u: HashMap<&'static str, i32>,
 }
 
 pub struct Renderer {
     gl: Gl,
     scene_prog: Prog,
     ui_prog: Prog,
-    sky_prog: Prog,
     objs: Vec<ObjGpu>,
     origin: V3,
     pal_sig: u64,
     scene_name: String,
-    sky: Option<(GLuint, GLuint, i32, f64)>,
     ui_vao: GLuint,
     ui_vbo: GLuint,
     atlas: GLuint,
@@ -69,6 +67,10 @@ pub struct Renderer {
     overlay_tex: GLuint,
     font: Font,
     pub info: String,
+    /// the star maps' layers (planets, black holes, the cloud and the galaxies, the glows)
+    sky_gpu: crate::sky::SkyGpu,
+    /// device pixels per point (the sky layers count in points, as Spider Paint's CSS pixels)
+    pub dpr: f64,
     /// the glow lights (relative to the origin): made again when the scene or what is hidden changed
     lights: Vec<[f32; 7]>,
     lights_key: Option<(u64, Vec<bool>)>,
@@ -183,33 +185,6 @@ void main() {
 }
 "#;
 
-const SKY_VS: &str = r#"#version 330 core
-layout(location = 0) in vec3 aP;
-layout(location = 1) in vec3 aN;
-layout(location = 2) in vec4 aC;
-layout(location = 3) in float aE;
-uniform mat4 uMVP;
-uniform float uPx;
-out vec4 vC;
-void main() {
-  gl_Position = uMVP * vec4(aP, 1.0);
-  gl_Position.z = gl_Position.w * 0.999999;
-  gl_PointSize = max(1.0, (aE + 1.0) * uPx);
-  vC = aC;
-}
-"#;
-
-const SKY_FS: &str = r#"#version 330 core
-in vec4 vC;
-out vec4 o;
-void main() {
-  vec2 q = gl_PointCoord * 2.0 - 1.0;
-  float r = dot(q, q);
-  if (r > 1.0) discard;
-  o = vec4(vC.rgb * (r > 0.6 ? 0.55 : 1.0), 1.0);
-}
-"#;
-
 const UI_VS: &str = r#"#version 330 core
 layout(location = 0) in vec2 aP;
 layout(location = 1) in vec2 aT;
@@ -277,19 +252,17 @@ impl Renderer {
     pub fn new(gl: Gl) -> Result<Renderer, String> {
         let scene_prog = program(&gl, SCENE_VS, SCENE_FS, &["uMVP", "uLight", "uSky", "uGround", "uEye", "uMat", "uFx", "uFill", "uRim", "uFog", "uLP", "uLC", "uLN", "uLine", "uDim"])?;
         let ui_prog = program(&gl, UI_VS, UI_FS, &["uScreen", "uTex", "uRGBA"])?;
-        let sky_prog = program(&gl, SKY_VS, SKY_FS, &["uMVP", "uPx"])?;
         let font = Font::load();
+        let sky_gpu = crate::sky::SkyGpu::new(&gl)?;
         let info = format!("{} · {}", gl.string(gl::RENDERER), gl.string(gl::VERSION));
         let mut r = Renderer {
             gl,
             scene_prog,
             ui_prog,
-            sky_prog,
             objs: vec![],
             origin: [0.0; 3],
             pal_sig: 0,
             scene_name: String::new(),
-            sky: None,
             ui_vao: 0,
             ui_vbo: 0,
             atlas: 0,
@@ -297,6 +270,8 @@ impl Renderer {
             overlay_tex: 0,
             font,
             info,
+            sky_gpu,
+            dpr: 1.0,
             lights: vec![],
             lights_key: None,
             geo_gen: 0,
@@ -349,10 +324,6 @@ impl Renderer {
                     (self.gl.glDeleteBuffers)(1, &o.vbo);
                     (self.gl.glDeleteVertexArrays)(1, &o.vao);
                 }
-            }
-            self.sky = None;
-            if let Some(sky) = &s.sky {
-                self.sky = Some(self.make_sky(sky));
             }
         }
         let pal = s.palette_map();
@@ -494,29 +465,6 @@ impl Renderer {
         (solid, ns, nc, nl)
     }
 
-    fn make_sky(&self, sky: &spi3derr::scene::Sky) -> (GLuint, GLuint, i32, f64) {
-        let mut far = 1.0f64;
-        let v: Vec<Vert> = sky
-            .points
-            .iter()
-            .map(|p| {
-                far = far.max(len(sub(p.at, self.origin)));
-                let c = [(p.rgb[0] as f32 * p.b) as u8, (p.rgb[1] as f32 * p.b) as u8, (p.rgb[2] as f32 * p.b) as u8, 255];
-                Vert { p: [(p.at[0] - self.origin[0]) as f32, (p.at[1] - self.origin[1]) as f32, (p.at[2] - self.origin[2]) as f32], n: [0.0; 3], c, e: p.big as f32, m: 0.0, r: 0.0, soft: 0.0 }
-            })
-            .collect();
-        let (mut vao, mut vbo) = (0, 0);
-        unsafe {
-            (self.gl.glGenVertexArrays)(1, &mut vao);
-            (self.gl.glGenBuffers)(1, &mut vbo);
-            (self.gl.glBindVertexArray)(vao);
-            (self.gl.glBindBuffer)(gl::ARRAY_BUFFER, vbo);
-            vert_layout(&self.gl);
-            (self.gl.glBufferData)(gl::ARRAY_BUFFER, (v.len() * std::mem::size_of::<Vert>()) as isize, v.as_ptr() as *const c_void, gl::STATIC_DRAW);
-        }
-        (vao, vbo, v.len() as i32, far)
-    }
-
     /// One frame: the picture (where the grid's cells are '\0'), the overlays, the text. `cell`: a cell's size in pixels.
     pub fn draw(&mut self, app: &App, g: &Grid, size: (usize, usize), cell: (f64, f64)) {
         let (w, h) = size;
@@ -619,22 +567,33 @@ impl Renderer {
                 self.lights_key = Some(key);
             }
         }
+        // a star map: Spider Paint's sky layers, under the meshes
+        if let Some(sky) = &app.scene.sky {
+            let dpr = self.dpr.max(0.5);
+            let view_rot: [f32; 16] = [
+                r[0] as f32, u[0] as f32, -f[0] as f32, 0.0,
+                r[1] as f32, u[1] as f32, -f[1] as f32, 0.0,
+                r[2] as f32, u[2] as f32, -f[2] as f32, 0.0,
+                0.0, 0.0, 0.0, 1.0,
+            ];
+            let v = crate::sky::View {
+                eye: cam.eye,
+                f,
+                r,
+                u,
+                k: (h as f64 / dpr / 2.0) / (fovy / 2.0).tan(),
+                half: (w as f64 / dpr / 2.0, h as f64 / dpr / 2.0),
+                dpr,
+                vp: (x, win_h - y - h, w, h),
+                vp_rot: mat4_mul(&proj, &view_rot),
+            };
+            self.sky_gpu.draw(&self.gl, &sky.raw, &app.scene.name, &v);
+        }
         let n_lights = if look.glow { self.lights.len().min(16) } else { 0 };
         let glow_p: Vec<f32> = self.lights.iter().take(16).flat_map(|l| [l[0], l[1], l[2], l[3]]).collect();
         let glow_c: Vec<f32> = self.lights.iter().take(16).flat_map(|l| [l[4], l[5], l[6], 0.0]).collect();
         let gl = &self.gl;
         unsafe {
-            if let Some((vao, _, n, far_sky)) = self.sky {
-                // the stars: far beyond the scene, behind everything
-                let _ = far_sky;
-                (gl.glUseProgram)(self.sky_prog.id);
-                (gl.glUniformMatrix4fv)(self.sky_prog.u["uMVP"], 1, gl::FALSE, mvp.as_ptr());
-                (gl.glUniform1f)(self.sky_prog.u["uPx"], (h as f32 / 400.0).max(1.0) * 2.0);
-                (gl.glEnable)(gl::PROGRAM_POINT_SIZE);
-                (gl.glDisable)(gl::DEPTH_TEST);
-                (gl.glBindVertexArray)(vao);
-                (gl.glDrawArrays)(gl::POINTS, 0, n);
-            }
             let p = &self.scene_prog;
             (gl.glUseProgram)(p.id);
             (gl.glUniformMatrix4fv)(p.u["uMVP"], 1, gl::FALSE, mvp.as_ptr());
@@ -850,7 +809,7 @@ unsafe fn vert_layout(gl: &Gl) {
     }
 }
 
-fn program(gl: &Gl, vs: &str, fs: &str, uniforms: &[&'static str]) -> Result<Prog, String> {
+pub(crate) fn program(gl: &Gl, vs: &str, fs: &str, uniforms: &[&'static str]) -> Result<Prog, String> {
     unsafe {
         let compile = |kind, src: &str| -> Result<GLuint, String> {
             let s = (gl.glCreateShader)(kind);
