@@ -107,7 +107,6 @@ fn run(a: &mut App, w: usize, h: usize, shot: Option<&str>, frames: usize, start
     }
     let font_pt: f64 = std::env::var("SPI3DESKER_FONT").ok().and_then(|s| s.parse().ok()).unwrap_or(18.0);
     let mut last = Instant::now();
-    let mut mouse: Option<(usize, usize)> = None;
     let mut px = (0.0, 0.0);
     let mut buttons = [false; 3];
     // the car's keys while they are held (a window knows when they are let go): pressed again every frame
@@ -116,6 +115,8 @@ fn run(a: &mut App, w: usize, h: usize, shot: Option<&str>, frames: usize, start
     let mut prev_size = (0, 0);
     let mut title = String::new();
     let mut frames_at: Vec<Instant> = vec![];
+    let mut last_cam = (a.cam.eye, a.cam.yaw, a.cam.pitch, a.cam.fov);
+    let mut cam_moved = Instant::now() - Duration::from_secs(1);
     loop {
         let scale = win.scale();
         let cell = ((font_pt * scale / 2.0).round().max(4.0), (font_pt * scale).round().max(8.0));
@@ -142,13 +143,15 @@ fn run(a: &mut App, w: usize, h: usize, shot: Option<&str>, frames: usize, start
                     }
                 }
                 Ev::Move { x, y } => {
+                    // every pixel counts (the cursor and a drag follow the pointer, not the cells)
+                    if (x, y) == px {
+                        continue;
+                    }
                     px = (x, y);
                     let c = ((x / cell.0).max(0.0) as usize, (y / cell.1).max(0.0) as usize);
-                    if Some(c) != mouse {
-                        mouse = Some(c);
-                        let b = buttons.iter().position(|b| *b).map(|b| b as u32).unwrap_or(3) + 32 + mods_bits(win.mods());
-                        a.event(term::Ev::Mouse { b, x: c.0 + 1, y: c.1 + 1, release: false });
-                    }
+                    a.fine = Some(((x / cell.0).max(0.0), (y / cell.1).max(0.0)));
+                    let b = buttons.iter().position(|b| *b).map(|b| b as u32).unwrap_or(3) + 32 + mods_bits(win.mods());
+                    a.event(term::Ev::Mouse { b, x: c.0 + 1, y: c.1 + 1, release: false });
                 }
                 Ev::Button { b, down } => {
                     buttons[b as usize] = down;
@@ -189,7 +192,13 @@ fn run(a: &mut App, w: usize, h: usize, shot: Option<&str>, frames: usize, start
                 a.dirty = true;
             }
         }
-        let fast = a.vel.iter().any(|v| *v != 0.0) || a.playing() || a.car.as_ref().is_some_and(|c| c.moving());
+        // the view moving (flight, a drag, the wheel, the arrows): the picture for the pointer waits until it has stood a moment
+        let cam_now = (a.cam.eye, a.cam.yaw, a.cam.pitch, a.cam.fov);
+        if cam_now != last_cam {
+            last_cam = cam_now;
+            cam_moved = Instant::now();
+        }
+        let fast = a.in_motion() || cam_moved.elapsed() < Duration::from_millis(160);
         if a.fast && !fast {
             a.dirty = true;
         }
@@ -208,9 +217,11 @@ fn run(a: &mut App, w: usize, h: usize, shot: Option<&str>, frames: usize, start
             continue;
         }
         a.dirty = false;
-        // the overlays (cursor, ticks) a picture pixel = k × k window pixels, at most ~2 million of them
-        let k = (cell.1 / 2.0).round().max(1.0) as usize;
-        let pic = (cols * rows * 2).max(1) as f64;
+        // the picture for the pointer twice as fine as the cells; the overlays (cursor, ticks) a picture pixel = k × k window
+        // pixels, at most ~2 million of them
+        a.pick_scale = 2;
+        let k = (cell.1 / 2.0 / a.pick_scale as f64).round().max(1.0) as usize;
+        let pic = (cols * rows * 2 * a.pick_scale * a.pick_scale).max(1) as f64;
         a.over_k = k.min((2.0e6 / pic).sqrt().floor().max(1.0) as usize);
         let g = a.draw(cols, rows);
         r.dpr = scale;

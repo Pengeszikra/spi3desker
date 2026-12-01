@@ -74,7 +74,7 @@ mod tests {
     fn the_atlas_reads_and_has_the_workshop_s_characters() {
         let f = super::Font::load();
         assert_eq!((f.cw, f.ch), (20, 40));
-        for c in "Az ő ű → ↑ ◎ ▀ █ · — 🚗 🕷 ❚ ▶".chars().filter(|c| *c != ' ') {
+        for c in "Az ő ű → ↑ ◎ ▀ █ · — 🚗 🕷 🚀 ❚ ▶".chars().filter(|c| *c != ' ') {
             assert!(f.has(c), "{c}");
         }
         let g = f.slot('A');

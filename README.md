@@ -34,7 +34,10 @@ the handbrake; here the window knows when a key is let go).
   (the engine's planet shader), the black holes by its small Schwarzschild ray tracer (the accretion disc above, below and
   round the shadow, the photon ring, the Doppler side), the Milky Way's point cloud and the galaxies sampled from their
   recipes while they are big on screen (spi3derr's port of `galaxyPoints`, the same points for the same seed), the glow of
-  every star, galaxy and hole. `spi3desker deepsky`.
+  every star, galaxy and hole. `spi3desker deepsky`: a star map starts as Spider Paint's **starship** (W S speed levels scaled by
+  the nearest surface, T turns to a target and brakes at it, the speed in ly / AU / km a second; `/vehicle` switches).
+- **The pointer to the pixel:** the cursor and a drag follow the mouse, not the text cells; the picture for the pointer is
+  twice as fine as the cells, kept while only the pointer moves and left out while the view moves (a big map stays smooth).
 - **The workshop on top:** spi3derr's `App` with `gpu` set: it still makes its small software frame for the pointer (what
   is under the cursor), and draws its overlays (the cursor, the ticks, the tools, the edit mode's points and lines) on a
   layer at the window's resolution, so they are sharp.

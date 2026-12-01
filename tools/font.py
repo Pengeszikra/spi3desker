@@ -1,6 +1,6 @@
 # Builds assets/font.bin, the glyph atlas the window draws its text with (python3 tools/font.py; needs Pillow and fontTools).
 # The glyphs are DejaVu Sans Mono (Bitstream Vera / DejaVu licence: free to use and embed), the few it lacks from DejaVu
-# Sans, the two emoji (🚗 🕷) from Noto Color Emoji as silhouettes. Format (little endian):
+# Sans, the emoji (🚗 🕷 🚀) from Noto Color Emoji as silhouettes. Format (little endian):
 #   b"SPF1", cell w u16, cell h u16, baseline u16, count u32, codepoints u32 × count,
 #   then the glyphs one after another, cell w × cell h bytes of coverage each, run-length coded: 0, n = n zero bytes.
 import struct, sys
@@ -18,7 +18,7 @@ cmap_s = TTFont(SANS).getBestCmap()
 ranges = [(0x20, 0x7E), (0xA0, 0x17F), (0x370, 0x3CF), (0x400, 0x45F), (0x2010, 0x2044), (0x20AC, 0x20AC), (0x2190, 0x21FF),
           (0x2200, 0x22FF), (0x2300, 0x23FF), (0x2500, 0x25FF), (0x2600, 0x26FF), (0x2700, 0x27BF)]
 cps = sorted({c for a, b in ranges for c in range(a, b + 1) if c in cmap_m or c in cmap_s})
-emoji = [0x1F697, 0x1F577]
+emoji = [0x1F697, 0x1F577, 0x1F680]
 out, codes = bytearray(), []
 
 def rle(px):

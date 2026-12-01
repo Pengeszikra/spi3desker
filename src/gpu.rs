@@ -493,8 +493,13 @@ impl Renderer {
             let px1 = if x1 == g.w { w as i32 } else { (x1 as f64 * cell.0).round() as i32 };
             let py1 = if y1 == g.h { h as i32 } else { (y1 as f64 * cell.1).round() as i32 };
             self.picture(app, (px0, py0, px1 - px0, py1 - py0), h as i32);
-            if let Some((ow, oh, rgba)) = &app.overlay {
-                self.overlay(*ow, *oh, rgba, (px0 as f32, py0 as f32, (x1 - x0) as f32 * cell.0 as f32, (y1 - y0) as f32 * cell.1 as f32), (w, h));
+            if let Some(o) = &app.overlay {
+                // (the layer covers the picture's cells; only the box drawn in comes)
+                let (lw, lh) = ((x1 - x0) as f32 * cell.0 as f32, (y1 - y0) as f32 * cell.1 as f32);
+                let (sx, sy) = (lw / o.w.max(1) as f32, lh / o.h.max(1) as f32);
+                if o.sw > 0 && o.sh > 0 {
+                    self.overlay(o.sw, o.sh, &o.rgba, (px0 as f32 + o.x as f32 * sx, py0 as f32 + o.y as f32 * sy, o.sw as f32 * sx, o.sh as f32 * sy), (w, h));
+                }
             }
         }
         self.text(g, size, cell);
