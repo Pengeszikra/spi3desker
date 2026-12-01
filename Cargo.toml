@@ -1,0 +1,20 @@
+[package]
+name = "spi3desker"
+version = "26.12.1001"
+edition = "2021"
+description = "spi3der's 3D workshop as a desktop window: the workshop of spi3derr drawn on the GPU (OpenGL), Rust with nothing but the standard library"
+license = "MIT"
+repository = "https://github.com/Pengeszikra/spi3desker"
+readme = "README.md"
+keywords = ["3d", "opengl", "3draft", "modeling", "desktop"]
+categories = ["graphics", "rendering"]
+
+[dependencies]
+spi3derr = { git = "https://github.com/Pengeszikra/spi3derr" }
+
+[profile.release]
+opt-level = 3
+
+[features]
+# type-checks the macOS window on another system (cargo check --features mac-check); it links only on macOS
+mac-check = []

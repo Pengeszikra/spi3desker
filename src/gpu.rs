@@ -1,0 +1,695 @@
+// The window's picture on the GPU (OpenGL 3.3 core): the scene as spi3derr's software renderer lights it (a light from the
+// camera's upper left, flat faces, both sides, emission, see-through faces after the solid ones, the light off: only what
+// glows, the fog fading into the background), the edges when the outline is on, the sky's points; over it the overlays the
+// workshop drew (cursor, ticks, tools, the edit mode's points and lines) and the grid of text cells (status line, Enter
+// box, help, store, palette, lists) with the glyph atlas.
+//
+// Each object has its own vertex buffer, made again only when the object changed (its points, faces or colours). The
+// vertices are relative to the scene's middle (f32 stays exact on a map in metres).
+use crate::font::Font;
+use crate::gl::{self, Gl, GLuint};
+use spi3derr::app::App;
+use spi3derr::math::*;
+use spi3derr::mesh::newell;
+use spi3derr::scene::{hex_rgb, Material, Scene};
+use spi3derr::term::Grid;
+use std::collections::HashMap;
+use std::ffi::{c_void, CString};
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Vert {
+    p: [f32; 3],
+    n: [f32; 3],
+    c: [u8; 4],
+    e: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct UiVert {
+    p: [f32; 2],
+    t: [f32; 2],
+    c: [u8; 4],
+}
+
+struct ObjGpu {
+    vao: GLuint,
+    vbo: GLuint,
+    solid: i32,
+    clear: i32,
+    lines: i32,
+    sig: u64,
+    center: V3,
+}
+
+struct Prog {
+    id: GLuint,
+    u: HashMap<&'static str, i32>,
+}
+
+pub struct Renderer {
+    gl: Gl,
+    scene_prog: Prog,
+    ui_prog: Prog,
+    sky_prog: Prog,
+    objs: Vec<ObjGpu>,
+    origin: V3,
+    pal_sig: u64,
+    scene_name: String,
+    sky: Option<(GLuint, GLuint, i32, f64)>,
+    ui_vao: GLuint,
+    ui_vbo: GLuint,
+    atlas: GLuint,
+    atlas_size: (usize, usize),
+    overlay_tex: GLuint,
+    font: Font,
+    pub info: String,
+}
+
+const SCENE_VS: &str = r#"#version 330 core
+layout(location = 0) in vec3 aP;
+layout(location = 1) in vec3 aN;
+layout(location = 2) in vec4 aC;
+layout(location = 3) in float aE;
+uniform mat4 uMVP;
+uniform mat4 uView;
+out vec3 vN; out vec4 vC; out float vE; out float vD;
+void main() {
+  gl_Position = uMVP * vec4(aP, 1.0);
+  vN = aN; vC = aC; vE = aE;
+  vD = -(uView * vec4(aP, 1.0)).z;
+}
+"#;
+
+const SCENE_FS: &str = r#"#version 330 core
+in vec3 vN; in vec4 vC; in float vE; in float vD;
+uniform vec3 uLight;
+uniform int uUnlit;
+uniform int uLine;
+uniform int uDim;
+uniform vec4 uFog;
+out vec4 o;
+void main() {
+  vec3 c;
+  if (uLine == 1) {
+    c = vC.rgb;
+  } else {
+    vec3 n = normalize(vN);
+    if (!gl_FrontFacing) n = -n;
+    float s = uUnlit == 1 ? min(vE, 1.0) : min(0.32 + 0.85 * max(dot(n, uLight), 0.0) + vE * 0.4, 1.25);
+    c = vC.rgb * s;
+    if (uDim == 1) c = c * 0.35 + 6.0 / 255.0;
+  }
+  if (uFog.w > 0.0) {
+    float d = vD * 2.0 / uFog.w;
+    c = mix(c, uFog.rgb, 1.0 - exp(-d * d));
+  }
+  o = vec4(min(c, vec3(1.0)), vC.a);
+}
+"#;
+
+const SKY_VS: &str = r#"#version 330 core
+layout(location = 0) in vec3 aP;
+layout(location = 1) in vec3 aN;
+layout(location = 2) in vec4 aC;
+layout(location = 3) in float aE;
+uniform mat4 uMVP;
+uniform float uPx;
+out vec4 vC;
+void main() {
+  gl_Position = uMVP * vec4(aP, 1.0);
+  gl_Position.z = gl_Position.w * 0.999999;
+  gl_PointSize = max(1.0, (aE + 1.0) * uPx);
+  vC = aC;
+}
+"#;
+
+const SKY_FS: &str = r#"#version 330 core
+in vec4 vC;
+out vec4 o;
+void main() {
+  vec2 q = gl_PointCoord * 2.0 - 1.0;
+  float r = dot(q, q);
+  if (r > 1.0) discard;
+  o = vec4(vC.rgb * (r > 0.6 ? 0.55 : 1.0), 1.0);
+}
+"#;
+
+const UI_VS: &str = r#"#version 330 core
+layout(location = 0) in vec2 aP;
+layout(location = 1) in vec2 aT;
+layout(location = 2) in vec4 aC;
+uniform vec2 uScreen;
+out vec2 vT; out vec4 vC;
+void main() {
+  gl_Position = vec4(aP.x / uScreen.x * 2.0 - 1.0, 1.0 - aP.y / uScreen.y * 2.0, 0.0, 1.0);
+  vT = aT; vC = aC;
+}
+"#;
+
+const UI_FS: &str = r#"#version 330 core
+in vec2 vT; in vec4 vC;
+uniform sampler2D uTex;
+uniform int uRGBA;
+out vec4 o;
+void main() {
+  if (uRGBA == 1) { o = texture(uTex, vT); }
+  else { o = vec4(vC.rgb, vC.a * texture(uTex, vT).r); }
+}
+"#;
+
+fn fnv(h: &mut u64, x: u64) {
+    *h ^= x;
+    *h = h.wrapping_mul(0x100_0000_01b3);
+}
+
+fn obj_sig(o: &spi3derr::scene::Object) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    fnv(&mut h, o.mesh.positions.len() as u64);
+    fnv(&mut h, o.mesh.faces.len() as u64);
+    for p in &o.mesh.positions {
+        fnv(&mut h, p[0].to_bits() ^ p[1].to_bits().rotate_left(21) ^ p[2].to_bits().rotate_left(42));
+    }
+    for f in &o.mesh.faces {
+        fnv(&mut h, f.v.len() as u64 ^ f.mat.as_ref().map(|s| s.as_ptr() as u64).unwrap_or(1) ^ f.color.as_ref().map(|s| s.as_ptr() as u64 + s.len() as u64).unwrap_or(2).rotate_left(17));
+    }
+    fnv(&mut h, (o.emit_k * 1000.0) as u64);
+    h
+}
+
+fn pal_sig(s: &Scene) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    for m in &s.palette {
+        for b in m.name.bytes().chain(m.color.bytes()) {
+            fnv(&mut h, b as u64);
+        }
+        fnv(&mut h, (m.alpha * 1000.0) as u64 ^ ((m.emit * 1000.0) as u64) << 20);
+    }
+    h
+}
+
+fn mat4_mul(a: &[f32; 16], b: &[f32; 16]) -> [f32; 16] {
+    let mut r = [0f32; 16];
+    for c in 0..4 {
+        for row in 0..4 {
+            r[c * 4 + row] = (0..4).map(|k| a[k * 4 + row] * b[c * 4 + k]).sum();
+        }
+    }
+    r
+}
+
+impl Renderer {
+    pub fn new(gl: Gl) -> Result<Renderer, String> {
+        let scene_prog = program(&gl, SCENE_VS, SCENE_FS, &["uMVP", "uView", "uLight", "uUnlit", "uLine", "uDim", "uFog"])?;
+        let ui_prog = program(&gl, UI_VS, UI_FS, &["uScreen", "uTex", "uRGBA"])?;
+        let sky_prog = program(&gl, SKY_VS, SKY_FS, &["uMVP", "uPx"])?;
+        let font = Font::load();
+        let info = format!("{} · {}", gl.string(gl::RENDERER), gl.string(gl::VERSION));
+        let mut r = Renderer {
+            gl,
+            scene_prog,
+            ui_prog,
+            sky_prog,
+            objs: vec![],
+            origin: [0.0; 3],
+            pal_sig: 0,
+            scene_name: String::new(),
+            sky: None,
+            ui_vao: 0,
+            ui_vbo: 0,
+            atlas: 0,
+            atlas_size: (0, 0),
+            overlay_tex: 0,
+            font,
+            info,
+        };
+        unsafe {
+            let g = &r.gl;
+            (g.glGenVertexArrays)(1, &mut r.ui_vao);
+            (g.glGenBuffers)(1, &mut r.ui_vbo);
+            (g.glBindVertexArray)(r.ui_vao);
+            (g.glBindBuffer)(gl::ARRAY_BUFFER, r.ui_vbo);
+            let st = std::mem::size_of::<UiVert>() as i32;
+            (g.glVertexAttribPointer)(0, 2, gl::FLOAT, gl::FALSE, st, std::ptr::null());
+            (g.glVertexAttribPointer)(1, 2, gl::FLOAT, gl::FALSE, st, 8 as *const c_void);
+            (g.glVertexAttribPointer)(2, 4, gl::UNSIGNED_BYTE, gl::TRUE, st, 16 as *const c_void);
+            for i in 0..3 {
+                (g.glEnableVertexAttribArray)(i);
+            }
+            (g.glGenTextures)(1, &mut r.atlas);
+            (g.glBindTexture)(gl::TEXTURE_2D, r.atlas);
+            (g.glPixelStorei)(gl::UNPACK_ALIGNMENT, 1);
+            let (aw, ah) = (r.font.cols * r.font.cw, r.font.rows * r.font.ch);
+            r.atlas_size = (aw, ah);
+            (g.glTexImage2D)(gl::TEXTURE_2D, 0, gl::R8, aw as i32, ah as i32, 0, gl::RED, gl::UNSIGNED_BYTE, r.font.pixels.as_ptr() as *const c_void);
+            (g.glTexParameteri)(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, gl::LINEAR);
+            (g.glTexParameteri)(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, gl::LINEAR);
+            (g.glTexParameteri)(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, gl::CLAMP_TO_EDGE);
+            (g.glTexParameteri)(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, gl::CLAMP_TO_EDGE);
+            (g.glGenTextures)(1, &mut r.overlay_tex);
+            (g.glBindTexture)(gl::TEXTURE_2D, r.overlay_tex);
+            (g.glTexParameteri)(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, gl::NEAREST);
+            (g.glTexParameteri)(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, gl::NEAREST);
+            (g.glTexParameteri)(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, gl::CLAMP_TO_EDGE);
+            (g.glTexParameteri)(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, gl::CLAMP_TO_EDGE);
+        }
+        Ok(r)
+    }
+
+    /// The scene's buffers up to date: a new scene starts again, a changed object is made again.
+    pub fn sync(&mut self, s: &Scene) {
+        let ps = pal_sig(s);
+        let fresh = s.name != self.scene_name || ps != self.pal_sig || s.objects.len() < self.objs.len() / 2;
+        if fresh {
+            self.scene_name = s.name.clone();
+            self.pal_sig = ps;
+            let b = s.bounds();
+            self.origin = if b.radius.is_finite() && b.min[0].is_finite() { b.center } else { [0.0; 3] };
+            for o in self.objs.drain(..) {
+                unsafe {
+                    (self.gl.glDeleteBuffers)(1, &o.vbo);
+                    (self.gl.glDeleteVertexArrays)(1, &o.vao);
+                }
+            }
+            self.sky = None;
+            if let Some(sky) = &s.sky {
+                self.sky = Some(self.make_sky(sky));
+            }
+        }
+        let pal = s.palette_map();
+        while self.objs.len() > s.objects.len() {
+            let o = self.objs.pop().unwrap();
+            unsafe {
+                (self.gl.glDeleteBuffers)(1, &o.vbo);
+                (self.gl.glDeleteVertexArrays)(1, &o.vao);
+            }
+        }
+        for (i, o) in s.objects.iter().enumerate() {
+            let sig = obj_sig(o);
+            if self.objs.get(i).is_some_and(|g| g.sig == sig) {
+                continue;
+            }
+            let verts = self.object_verts(o, &pal);
+            if i >= self.objs.len() {
+                let mut g = ObjGpu { vao: 0, vbo: 0, solid: 0, clear: 0, lines: 0, sig: 0, center: [0.0; 3] };
+                unsafe {
+                    (self.gl.glGenVertexArrays)(1, &mut g.vao);
+                    (self.gl.glGenBuffers)(1, &mut g.vbo);
+                    (self.gl.glBindVertexArray)(g.vao);
+                    (self.gl.glBindBuffer)(gl::ARRAY_BUFFER, g.vbo);
+                    vert_layout(&self.gl);
+                }
+                self.objs.push(g);
+            }
+            let g = &mut self.objs[i];
+            g.sig = sig;
+            g.solid = verts.1;
+            g.clear = verts.2;
+            g.lines = verts.3;
+            g.center = o.mesh.bounds().center;
+            unsafe {
+                (self.gl.glBindBuffer)(gl::ARRAY_BUFFER, g.vbo);
+                (self.gl.glBufferData)(gl::ARRAY_BUFFER, (verts.0.len() * std::mem::size_of::<Vert>()) as isize, verts.0.as_ptr() as *const c_void, gl::STATIC_DRAW);
+            }
+        }
+    }
+
+    /// An object's triangles (solid, then see-through) and its edges, one run after the other.
+    fn object_verts(&self, o: &spi3derr::scene::Object, pal: &HashMap<String, Material>) -> (Vec<Vert>, i32, i32, i32) {
+        let m = &o.mesh;
+        let (mut solid, mut clear, mut lines) = (vec![], vec![], vec![]);
+        let rel = |p: V3| [(p[0] - self.origin[0]) as f32, (p[1] - self.origin[1]) as f32, (p[2] - self.origin[2]) as f32];
+        let mut last: Option<(Option<&str>, Option<&str>, [u8; 4], f32)> = None;
+        for f in &m.faces {
+            if f.v.len() < 3 || f.v.iter().any(|&i| i as usize >= m.positions.len()) {
+                continue;
+            }
+            let (c, e) = match last {
+                Some((a, b, c, e)) if a == f.mat.as_deref() && b == f.color.as_deref() => (c, e),
+                _ => {
+                    let (rgb, alpha, emit) = match f.mat.as_ref().and_then(|n| pal.get(n)) {
+                        Some(mt) => (mt.rgb(), mt.alpha, mt.emit),
+                        None => (hex_rgb(f.color.as_deref().unwrap_or("#c8c8c8")), 1.0, 0.0),
+                    };
+                    let c = [rgb[0], rgb[1], rgb[2], (alpha.clamp(0.0, 1.0) * 255.0).round() as u8];
+                    let e = (emit * o.emit_k) as f32;
+                    last = Some((f.mat.as_deref(), f.color.as_deref(), c, e));
+                    (c, e)
+                }
+            };
+            let pts: Vec<V3> = f.v.iter().map(|&i| m.positions[i as usize]).collect();
+            let n = norm(newell(&pts));
+            let n = [n[0] as f32, n[1] as f32, n[2] as f32];
+            let out = if c[3] < 255 { &mut clear } else { &mut solid };
+            for k in 1..pts.len() - 1 {
+                for p in [pts[0], pts[k], pts[k + 1]] {
+                    out.push(Vert { p: rel(p), n, c, e });
+                }
+            }
+            for k in 0..pts.len() {
+                let (a, b) = (pts[k], pts[(k + 1) % pts.len()]);
+                for p in [a, b] {
+                    lines.push(Vert { p: rel(p), n, c: [0, 0, 0, 255], e: 0.0 });
+                }
+            }
+        }
+        let (ns, nc, nl) = (solid.len() as i32, clear.len() as i32, lines.len() as i32);
+        solid.extend(clear);
+        solid.extend(lines);
+        (solid, ns, nc, nl)
+    }
+
+    fn make_sky(&self, sky: &spi3derr::scene::Sky) -> (GLuint, GLuint, i32, f64) {
+        let mut far = 1.0f64;
+        let v: Vec<Vert> = sky
+            .points
+            .iter()
+            .map(|p| {
+                far = far.max(len(sub(p.at, self.origin)));
+                let c = [(p.rgb[0] as f32 * p.b) as u8, (p.rgb[1] as f32 * p.b) as u8, (p.rgb[2] as f32 * p.b) as u8, 255];
+                Vert { p: [(p.at[0] - self.origin[0]) as f32, (p.at[1] - self.origin[1]) as f32, (p.at[2] - self.origin[2]) as f32], n: [0.0; 3], c, e: p.big as f32 }
+            })
+            .collect();
+        let (mut vao, mut vbo) = (0, 0);
+        unsafe {
+            (self.gl.glGenVertexArrays)(1, &mut vao);
+            (self.gl.glGenBuffers)(1, &mut vbo);
+            (self.gl.glBindVertexArray)(vao);
+            (self.gl.glBindBuffer)(gl::ARRAY_BUFFER, vbo);
+            vert_layout(&self.gl);
+            (self.gl.glBufferData)(gl::ARRAY_BUFFER, (v.len() * std::mem::size_of::<Vert>()) as isize, v.as_ptr() as *const c_void, gl::STATIC_DRAW);
+        }
+        (vao, vbo, v.len() as i32, far)
+    }
+
+    /// One frame: the picture (where the grid's cells are '\0'), the overlays, the text. `cell`: a cell's size in pixels.
+    pub fn draw(&mut self, app: &App, g: &Grid, size: (usize, usize), cell: (f64, f64)) {
+        let (w, h) = size;
+        let gl = &self.gl;
+        unsafe {
+            (gl.glViewport)(0, 0, w as i32, h as i32);
+            let bg = spi3derr::render::GROUND;
+            (gl.glClearColor)(bg[0] as f32 / 255.0, bg[1] as f32 / 255.0, bg[2] as f32 / 255.0, 1.0);
+            (gl.glClear)(gl::COLOR_BUFFER_BIT | gl::DEPTH_BUFFER_BIT);
+        }
+        // the picture: the box of the empty cells
+        let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
+        for y in 0..g.h {
+            for x in 0..g.w {
+                if g.cells[y * g.w + x].ch == '\0' {
+                    x0 = x0.min(x);
+                    y0 = y0.min(y);
+                    x1 = x1.max(x + 1);
+                    y1 = y1.max(y + 1);
+                }
+            }
+        }
+        if x0 < x1 {
+            let (px0, py0) = ((x0 as f64 * cell.0).round() as i32, (y0 as f64 * cell.1).round() as i32);
+            // the picture reaches the window's edge when its cells do (no strip left over)
+            let px1 = if x1 == g.w { w as i32 } else { (x1 as f64 * cell.0).round() as i32 };
+            let py1 = if y1 == g.h { h as i32 } else { (y1 as f64 * cell.1).round() as i32 };
+            self.picture(app, (px0, py0, px1 - px0, py1 - py0), h as i32);
+            if let Some((ow, oh, rgba)) = &app.overlay {
+                self.overlay(*ow, *oh, rgba, (px0 as f32, py0 as f32, (x1 - x0) as f32 * cell.0 as f32, (y1 - y0) as f32 * cell.1 as f32), (w, h));
+            }
+        }
+        self.text(g, size, cell);
+    }
+
+    fn picture(&mut self, app: &App, rect: (i32, i32, i32, i32), win_h: i32) {
+        let (x, y, w, h) = rect;
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        self.sync(&app.scene);
+        let gl = &self.gl;
+        let look = app.look();
+        let back = app.backdrop();
+        unsafe {
+            (gl.glViewport)(x, win_h - y - h, w, h);
+            (gl.glEnable)(gl::SCISSOR_TEST);
+            (gl.glScissor)(x, win_h - y - h, w, h);
+            (gl.glClearColor)(back[0] as f32 / 255.0, back[1] as f32 / 255.0, back[2] as f32 / 255.0, 1.0);
+            (gl.glClear)(gl::COLOR_BUFFER_BIT | gl::DEPTH_BUFFER_BIT);
+        }
+        // the camera: as spi3derr's (the field of view across the shorter side), around the scene's middle
+        let cam = &app.cam;
+        let f = forward(cam.yaw, cam.pitch);
+        let r0 = norm(cross(f, [0.0, 1.0, 0.0]));
+        let r = if len(r0) < 0.5 { [cam.yaw.cos(), 0.0, cam.yaw.sin()] } else { r0 };
+        let u = cross(r, f);
+        let eye = sub(cam.eye, self.origin);
+        let view: [f32; 16] = [
+            r[0] as f32, u[0] as f32, -f[0] as f32, 0.0,
+            r[1] as f32, u[1] as f32, -f[1] as f32, 0.0,
+            r[2] as f32, u[2] as f32, -f[2] as f32, 0.0,
+            -dot(r, eye) as f32, -dot(u, eye) as f32, dot(f, eye) as f32, 1.0,
+        ];
+        let b = app.scene.bounds();
+        let mut far = if b.radius.is_finite() { len(sub(b.center, cam.eye)) + b.radius * 1.5 } else { 100.0 };
+        if look.fog > 0.0 {
+            far = far.min(look.fog * 1.5);
+        }
+        let near = if app.car.is_some() { 0.05 } else { (app.unit * 0.005).max(1e-5) };
+        let far = far.max(near * 1000.0);
+        let aspect = w as f64 / h as f64;
+        let fovy = if w >= h { cam.fov } else { 2.0 * ((cam.fov / 2.0).tan() / aspect).atan() };
+        let t = 1.0 / (fovy / 2.0).tan();
+        let proj: [f32; 16] = [
+            (t / aspect) as f32, 0.0, 0.0, 0.0,
+            0.0, t as f32, 0.0, 0.0,
+            0.0, 0.0, ((far + near) / (near - far)) as f32, -1.0,
+            0.0, 0.0, (2.0 * far * near / (near - far)) as f32, 0.0,
+        ];
+        let mvp = mat4_mul(&proj, &view);
+        let to_eye = mul(f, -1.0);
+        let light = norm(add(add(mul(to_eye, 0.55), mul(r, -0.35)), mul(u, 0.75)));
+        unsafe {
+            if let Some((vao, _, n, far_sky)) = self.sky {
+                // the stars: far beyond the scene, behind everything
+                let _ = far_sky;
+                (gl.glUseProgram)(self.sky_prog.id);
+                (gl.glUniformMatrix4fv)(self.sky_prog.u["uMVP"], 1, gl::FALSE, mvp.as_ptr());
+                (gl.glUniform1f)(self.sky_prog.u["uPx"], (h as f32 / 400.0).max(1.0) * 2.0);
+                (gl.glEnable)(gl::PROGRAM_POINT_SIZE);
+                (gl.glDisable)(gl::DEPTH_TEST);
+                (gl.glBindVertexArray)(vao);
+                (gl.glDrawArrays)(gl::POINTS, 0, n);
+            }
+            let p = &self.scene_prog;
+            (gl.glUseProgram)(p.id);
+            (gl.glUniformMatrix4fv)(p.u["uMVP"], 1, gl::FALSE, mvp.as_ptr());
+            (gl.glUniformMatrix4fv)(p.u["uView"], 1, gl::FALSE, view.as_ptr());
+            (gl.glUniform3f)(p.u["uLight"], light[0] as f32, light[1] as f32, light[2] as f32);
+            (gl.glUniform1i)(p.u["uUnlit"], look.unlit as i32);
+            (gl.glUniform1i)(p.u["uLine"], 0);
+            let fr = look.fog_rgb;
+            (gl.glUniform4f)(p.u["uFog"], fr[0] as f32 / 255.0, fr[1] as f32 / 255.0, fr[2] as f32 / 255.0, look.fog as f32);
+            (gl.glEnable)(gl::DEPTH_TEST);
+            (gl.glDepthFunc)(gl::LEQUAL);
+            (gl.glDepthMask)(gl::TRUE);
+            (gl.glDisable)(gl::BLEND);
+            if look.outline {
+                (gl.glEnable)(gl::POLYGON_OFFSET_FILL);
+                (gl.glPolygonOffset)(1.0, 1.0);
+            }
+            let hidden = |i: usize| look.hidden.get(i).copied().unwrap_or(false);
+            let fog_cut = if look.fog > 0.0 { look.fog * 1.2 } else { f64::INFINITY };
+            let seen = |o: &ObjGpu, i: usize| !hidden(i) && len(sub(o.center, cam.eye)) - app.scene.objects.get(i).map(|x| x.mesh.bounds().radius).unwrap_or(0.0) <= fog_cut;
+            for (i, o) in self.objs.iter().enumerate() {
+                if o.solid == 0 || !seen(o, i) {
+                    continue;
+                }
+                (gl.glUniform1i)(p.u["uDim"], look.active.is_some_and(|a| a != i) as i32);
+                (gl.glBindVertexArray)(o.vao);
+                (gl.glDrawArrays)(gl::TRIANGLES, 0, o.solid);
+            }
+            (gl.glDisable)(gl::POLYGON_OFFSET_FILL);
+            if look.outline {
+                (gl.glUniform1i)(p.u["uLine"], 1);
+                for (i, o) in self.objs.iter().enumerate() {
+                    if o.lines == 0 || !seen(o, i) {
+                        continue;
+                    }
+                    (gl.glBindVertexArray)(o.vao);
+                    (gl.glDrawArrays)(gl::LINES, o.solid + o.clear, o.lines);
+                }
+                (gl.glUniform1i)(p.u["uLine"], 0);
+            }
+            // the see-through faces: the far objects first, blended, without writing depth
+            let mut order: Vec<(f64, usize)> = self.objs.iter().enumerate().filter(|(i, o)| o.clear > 0 && seen(o, *i)).map(|(i, o)| (len(sub(o.center, cam.eye)), i)).collect();
+            if !order.is_empty() {
+                order.sort_by(|a, b| b.0.total_cmp(&a.0));
+                (gl.glEnable)(gl::BLEND);
+                (gl.glBlendFunc)(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
+                (gl.glDepthMask)(gl::FALSE);
+                for (_, i) in order {
+                    let o = &self.objs[i];
+                    (gl.glUniform1i)(p.u["uDim"], look.active.is_some_and(|a| a != i) as i32);
+                    (gl.glBindVertexArray)(o.vao);
+                    (gl.glDrawArrays)(gl::TRIANGLES, o.solid, o.clear);
+                }
+                (gl.glDepthMask)(gl::TRUE);
+            }
+            (gl.glDisable)(gl::SCISSOR_TEST);
+            (gl.glDisable)(gl::DEPTH_TEST);
+        }
+    }
+
+    fn overlay(&mut self, ow: usize, oh: usize, rgba: &[u8], r: (f32, f32, f32, f32), size: (usize, usize)) {
+        if !rgba.chunks(4).any(|p| p[3] != 0) {
+            return;
+        }
+        let gl = &self.gl;
+        unsafe {
+            (gl.glActiveTexture)(gl::TEXTURE0);
+            (gl.glBindTexture)(gl::TEXTURE_2D, self.overlay_tex);
+            (gl.glPixelStorei)(gl::UNPACK_ALIGNMENT, 1);
+            (gl.glTexImage2D)(gl::TEXTURE_2D, 0, gl::RGBA8, ow as i32, oh as i32, 0, gl::RGBA, gl::UNSIGNED_BYTE, rgba.as_ptr() as *const c_void);
+        }
+        let (x, y, w, h) = r;
+        let c = [255; 4];
+        let v = [
+            UiVert { p: [x, y], t: [0.0, 0.0], c },
+            UiVert { p: [x + w, y], t: [1.0, 0.0], c },
+            UiVert { p: [x + w, y + h], t: [1.0, 1.0], c },
+            UiVert { p: [x, y], t: [0.0, 0.0], c },
+            UiVert { p: [x + w, y + h], t: [1.0, 1.0], c },
+            UiVert { p: [x, y + h], t: [0.0, 1.0], c },
+        ];
+        self.ui_draw(&v, size, true);
+    }
+
+    fn text(&mut self, g: &Grid, size: (usize, usize), cell: (f64, f64)) {
+        let f = &self.font;
+        let (aw, ah) = (self.atlas_size.0 as f32, self.atlas_size.1 as f32);
+        let uv = |slot: usize| {
+            let (gx, gy) = ((slot % f.cols) * f.cw, (slot / f.cols) * f.ch);
+            (gx as f32 / aw, gy as f32 / ah, (gx + f.cw) as f32 / aw, (gy + f.ch) as f32 / ah)
+        };
+        let solid = uv(f.solid());
+        let solid = ((solid.0 + solid.2) / 2.0, (solid.1 + solid.3) / 2.0);
+        let mut v: Vec<UiVert> = Vec::with_capacity(g.w * g.h * 12);
+        let quad = |v: &mut Vec<UiVert>, x0: f32, y0: f32, x1: f32, y1: f32, t: (f32, f32, f32, f32), c: [u8; 4]| {
+            v.extend_from_slice(&[
+                UiVert { p: [x0, y0], t: [t.0, t.1], c },
+                UiVert { p: [x1, y0], t: [t.2, t.1], c },
+                UiVert { p: [x1, y1], t: [t.2, t.3], c },
+                UiVert { p: [x0, y0], t: [t.0, t.1], c },
+                UiVert { p: [x1, y1], t: [t.2, t.3], c },
+                UiVert { p: [x0, y1], t: [t.0, t.3], c },
+            ]);
+        };
+        let (cw, chh) = (cell.0 as f32, cell.1 as f32);
+        for y in 0..g.h {
+            for x in 0..g.w {
+                let c = g.cells[y * g.w + x];
+                if c.ch == '\0' {
+                    continue;
+                }
+                let (x0, y0) = ((x as f32 * cw).round(), (y as f32 * chh).round());
+                let (x1, y1) = (((x + 1) as f32 * cw).round(), ((y + 1) as f32 * chh).round());
+                quad(&mut v, x0, y0, x1, y1, (solid.0, solid.1, solid.0, solid.1), [c.bg[0], c.bg[1], c.bg[2], 255]);
+                if c.ch != ' ' {
+                    let fg = if c.bold { c.fg.map(|v| v.saturating_add(24)) } else { c.fg };
+                    quad(&mut v, x0, y0, x1, y1, uv(f.slot(c.ch)), [fg[0], fg[1], fg[2], 255]);
+                }
+            }
+        }
+        unsafe {
+            (self.gl.glActiveTexture)(gl::TEXTURE0);
+            (self.gl.glBindTexture)(gl::TEXTURE_2D, self.atlas);
+        }
+        self.ui_draw(&v, size, false);
+    }
+
+    fn ui_draw(&self, v: &[UiVert], size: (usize, usize), rgba: bool) {
+        if v.is_empty() {
+            return;
+        }
+        let gl = &self.gl;
+        let p = &self.ui_prog;
+        unsafe {
+            (gl.glViewport)(0, 0, size.0 as i32, size.1 as i32);
+            (gl.glDisable)(gl::DEPTH_TEST);
+            (gl.glEnable)(gl::BLEND);
+            (gl.glBlendFunc)(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
+            (gl.glUseProgram)(p.id);
+            (gl.glUniform2f)(p.u["uScreen"], size.0 as f32, size.1 as f32);
+            (gl.glUniform1i)(p.u["uTex"], 0);
+            (gl.glUniform1i)(p.u["uRGBA"], rgba as i32);
+            (gl.glBindVertexArray)(self.ui_vao);
+            (gl.glBindBuffer)(gl::ARRAY_BUFFER, self.ui_vbo);
+            (gl.glBufferData)(gl::ARRAY_BUFFER, std::mem::size_of_val(v) as isize, v.as_ptr() as *const c_void, gl::STREAM_DRAW);
+            (gl.glDrawArrays)(gl::TRIANGLES, 0, v.len() as i32);
+            (gl.glDisable)(gl::BLEND);
+        }
+    }
+
+    /// The frame as it is on screen (RGB rows from the top), for --shot.
+    pub fn read(&self, size: (usize, usize)) -> Vec<[u8; 3]> {
+        let (w, h) = size;
+        let mut buf = vec![0u8; w * h * 4];
+        unsafe {
+            (self.gl.glFinish)();
+            (self.gl.glPixelStorei)(gl::PACK_ALIGNMENT, 1);
+            (self.gl.glReadPixels)(0, 0, w as i32, h as i32, gl::RGBA, gl::UNSIGNED_BYTE, buf.as_mut_ptr() as *mut c_void);
+        }
+        (0..h).rev().flat_map(|y| (0..w).map(move |x| (x, y))).map(|(x, y)| {
+            let k = (y * w + x) * 4;
+            [buf[k], buf[k + 1], buf[k + 2]]
+        }).collect()
+    }
+}
+
+unsafe fn vert_layout(gl: &Gl) {
+    let st = std::mem::size_of::<Vert>() as i32;
+    (gl.glVertexAttribPointer)(0, 3, gl::FLOAT, gl::FALSE, st, std::ptr::null());
+    (gl.glVertexAttribPointer)(1, 3, gl::FLOAT, gl::FALSE, st, 12 as *const c_void);
+    (gl.glVertexAttribPointer)(2, 4, gl::UNSIGNED_BYTE, gl::TRUE, st, 24 as *const c_void);
+    (gl.glVertexAttribPointer)(3, 1, gl::FLOAT, gl::FALSE, st, 28 as *const c_void);
+    for i in 0..4 {
+        (gl.glEnableVertexAttribArray)(i);
+    }
+}
+
+fn program(gl: &Gl, vs: &str, fs: &str, uniforms: &[&'static str]) -> Result<Prog, String> {
+    unsafe {
+        let compile = |kind, src: &str| -> Result<GLuint, String> {
+            let s = (gl.glCreateShader)(kind);
+            let c = CString::new(src).unwrap();
+            let p = c.as_ptr();
+            (gl.glShaderSource)(s, 1, &p, std::ptr::null());
+            (gl.glCompileShader)(s);
+            let mut ok = 0;
+            (gl.glGetShaderiv)(s, gl::COMPILE_STATUS, &mut ok);
+            if ok == 0 {
+                let mut log = vec![0u8; 4096];
+                let mut n = 0;
+                (gl.glGetShaderInfoLog)(s, 4096, &mut n, log.as_mut_ptr() as *mut gl::GLchar);
+                return Err(format!("shader: {}", String::from_utf8_lossy(&log[..n.max(0) as usize])));
+            }
+            Ok(s)
+        };
+        let id = (gl.glCreateProgram)();
+        (gl.glAttachShader)(id, compile(gl::VERTEX_SHADER, vs)?);
+        (gl.glAttachShader)(id, compile(gl::FRAGMENT_SHADER, fs)?);
+        (gl.glLinkProgram)(id);
+        let mut ok = 0;
+        (gl.glGetProgramiv)(id, gl::LINK_STATUS, &mut ok);
+        if ok == 0 {
+            let mut log = vec![0u8; 4096];
+            let mut n = 0;
+            (gl.glGetProgramInfoLog)(id, 4096, &mut n, log.as_mut_ptr() as *mut gl::GLchar);
+            return Err(format!("link: {}", String::from_utf8_lossy(&log[..n.max(0) as usize])));
+        }
+        let mut u = HashMap::new();
+        for name in uniforms {
+            let c = CString::new(*name).unwrap();
+            u.insert(*name, (gl.glGetUniformLocation)(id, c.as_ptr()));
+        }
+        Ok(Prog { id, u })
+    }
+}
