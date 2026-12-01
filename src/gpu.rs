@@ -10,7 +10,6 @@ use crate::font::Font;
 use crate::gl::{self, Gl, GLuint};
 use spi3derr::app::App;
 use spi3derr::math::*;
-use spi3derr::mesh::newell;
 use spi3derr::scene::{hex_rgb, Material, Scene};
 use spi3derr::term::Grid;
 use std::collections::HashMap;
@@ -21,10 +20,13 @@ use std::ffi::{c_void, CString};
 struct Vert {
     p: [f32; 3],
     n: [f32; 3],
+    /// rgb, alpha
     c: [u8; 4],
+    /// emit (0..5)
     e: f32,
-    /// metal: the glow lights tint it less
     m: f32,
+    r: f32,
+    soft: f32,
 }
 
 #[repr(C)]
@@ -79,61 +81,105 @@ layout(location = 1) in vec3 aN;
 layout(location = 2) in vec4 aC;
 layout(location = 3) in float aE;
 layout(location = 4) in float aM;
+layout(location = 5) in float aR;
+layout(location = 6) in float aS;
 uniform mat4 uMVP;
-uniform mat4 uView;
-out vec3 vN; out vec4 vC; out float vE; out float vD; out vec3 vW; out float vM;
+out vec3 vN; out vec3 vC; out vec3 vW; out vec4 vM; out float vS;
 void main() {
   gl_Position = uMVP * vec4(aP, 1.0);
-  vN = aN; vC = aC; vE = aE; vW = aP; vM = aM;
-  vD = -(uView * vec4(aP, 1.0)).z;
+  vN = aN; vC = aC.rgb; vW = aP; vM = vec4(aM, aR, aC.a, aE); vS = aS;
 }
 "#;
 
+// 3Draft's WebGL2 fragment shader (engine gl.ts GL_FRAG, the plain look: Spider Paint's default, no tone mapping), as it is:
+// the hemisphere light, the studio rig (key, fill, rim), the highlight, metal mirroring sky and ground, soft materials'
+// scattered band, the glow lights, emission fading to flat colour, the fog by distance. uLine / uDim: spi3derr's edges and
+// the edit mode's dimmed objects.
 const SCENE_FS: &str = r#"#version 330 core
-in vec3 vN; in vec4 vC; in float vE; in float vD; in vec3 vW; in float vM;
-uniform vec3 uLight;
-uniform int uUnlit;
-uniform int uLine;
-uniform int uDim;
-uniform vec4 uFog;
-// the glow lights (C): the emitting faces gathered into up to 16 lights, as spi3derr and 3Draft's shader (glowAt)
-uniform vec4 uGlowP[16];
-uniform vec3 uGlowC[16];
-uniform int uGlowN;
-out vec4 o;
+uniform vec4 uLight; uniform vec4 uSky; uniform vec4 uGround; uniform vec4 uEye; uniform vec4 uMat;
+uniform vec4 uFx; uniform vec4 uFill; uniform vec4 uRim; uniform vec4 uFog;
+uniform vec4 uLP[16]; uniform vec4 uLC[16]; uniform float uLN;
+uniform int uLine; uniform int uDim;
+in vec3 vN; in vec3 vC; in vec3 vW; in vec4 vM; in float vS;
+out vec4 outColor;
+
 vec3 glowAt(vec3 p, vec3 n) {
   vec3 sum = vec3(0.0);
-  for (int i = 0; i < uGlowN; i++) {
-    vec3 d = uGlowP[i].xyz - p;
-    float r = uGlowP[i].w;
-    float d2 = dot(d, d);
-    if (d2 >= r * r) continue;
-    float dist = max(sqrt(d2), 0.001);
-    float x = dist / r;
-    float win = pow(clamp(1.0 - x * x * x * x, 0.0, 1.0), 2.0);
-    float s = dist / (r * 0.25);
+  for (int k = 0; k < 16; k++) {
+    if (float(k) >= uLN) break;
+    vec3 d = uLP[k].xyz - p;
+    float dist = max(length(d), 0.001);
+    float x = dist / uLP[k].w;
+    float win = clamp(1.0 - x * x * x * x, 0.0, 1.0);
+    win = win * win;
+    float s = dist / (uLP[k].w * 0.25);
     float wrap = max((dot(n, d / dist) + 0.3) / 1.3, 0.0);
-    sum += uGlowC[i] * win / (1.0 + s * s) * wrap * 1.6;
+    sum += uLC[k].rgb * (win / (1.0 + s * s)) * wrap * 1.6;
   }
   return sum;
 }
+
+vec3 lights(vec3 n, vec3 v, float shin, float soft) {
+  vec3 key = normalize(uLight.xyz);
+  float ndl = dot(n, key);
+  float diff = max((ndl + soft) / (1.0 + soft), 0.0);
+  vec3 h = normalize(key + v);
+  float spec = pow(max(dot(n, h), 0.0), shin) * step(0.0, ndl);
+  float scat = soft * exp(-ndl * ndl * 5.0);
+  if (uFx.w > 0.5) {
+    diff = diff * 0.85;
+    vec3 fl = normalize(uFill.xyz);
+    diff = diff + max((dot(n, fl) + soft) / (1.0 + soft), 0.0) * uFill.w;
+    vec3 rl = normalize(uRim.xyz);
+    float edge = pow(1.0 - max(dot(n, v), 0.0), 2.5);
+    diff = diff + max(dot(n, rl), 0.0) * edge * uRim.w * 2.0;
+    vec3 rh = normalize(rl + v);
+    spec = spec + pow(max(dot(n, rh), 0.0), shin) * step(0.0, dot(n, rl)) * uRim.w * 0.6 * edge;
+  }
+  return vec3(diff, spec, scat);
+}
+
+vec4 shade() {
+  vec3 n = normalize(vN);
+  if (!gl_FrontFacing) n = -n;
+  vec3 v = normalize(uEye.xyz - vW);
+  if (uLight.w > 0.5) {
+    vec3 g = glowAt(vW, n) * (1.0 - vM.x);
+    return vec4(clamp(vC * (min(vM.w, 1.0) + g), vec3(0.0), vec3(1.0)), vM.z);
+  }
+  float metal = vM.x;
+  float rough = vM.y;
+  vec3 hemi = mix(uGround.rgb, uSky.rgb, n.y * 0.5 + 0.5) * uMat.x * (uFx.w > 0.5 ? 0.7 : 1.0);
+  float shin = mix(uMat.w * 7.0, uMat.w * 0.15, rough);
+  vec3 lt = lights(n, v, shin, vS);
+  float diff = lt.x * uMat.y;
+  float spec = lt.y * mix(uMat.z, 1.0, metal) * mix(1.0, 0.35, rough);
+  vec3 r = reflect(-v, n);
+  vec3 env = mix(uGround.rgb * 1.2, uSky.rgb * 1.5, smoothstep(-0.25 - rough * 0.5, 0.25 + rough * 0.5, r.y));
+  vec3 lit = vC * (hemi + vec3(diff)) * (1.0 - metal)
+           + vC * env * metal * (1.0 - 0.6 * rough)
+           + vec3(spec) * mix(vec3(1.0), vC, metal)
+           + vC * vec3(1.0, 0.38, 0.26) * lt.z * 0.25 * (1.0 - metal);
+  lit = lit + vC * glowAt(vW, n) * (1.0 - metal);
+  lit = mix(lit, vC * 1.15, min(vM.w, 1.0));
+  return vec4(clamp(lit, vec3(0.0), vec3(1.0)), vM.z);
+}
+
 void main() {
-  vec3 c;
+  vec4 c;
   if (uLine == 1) {
-    c = vC.rgb;
+    // the edges: dark on the lit picture, light when there is no light (3Draft's fsl)
+    float g = uLight.w > 0.5 ? 0.85 : 0.0;
+    c = vec4(g, g, g, uLight.w > 0.5 ? 0.55 : 0.4);
   } else {
-    vec3 n = normalize(vN);
-    if (!gl_FrontFacing) n = -n;
-    float s = uUnlit == 1 ? min(vE, 1.0) : min(0.32 + 0.85 * max(dot(n, uLight), 0.0) + vE * 0.4, 1.25);
-    vec3 glow = uGlowN > 0 ? glowAt(vW, n) : vec3(0.0);
-    c = vC.rgb * (vec3(s) + glow * (1.0 - vM));
-    if (uDim == 1) c = c * 0.35 + 6.0 / 255.0;
+    c = shade();
+    if (uDim == 1) c.rgb = c.rgb * 0.35 + 6.0 / 255.0;
   }
   if (uFog.w > 0.0) {
-    float d = vD * 2.0 / uFog.w;
-    c = mix(c, uFog.rgb, 1.0 - exp(-d * d));
+    float d = distance(uEye.xyz, vW) * 2.0 / uFog.w;
+    c.rgb = mix(c.rgb, uFog.rgb, 1.0 - exp(-d * d));
   }
-  o = vec4(min(c, vec3(1.0)), vC.a);
+  outColor = c;
 }
 "#;
 
@@ -142,7 +188,6 @@ layout(location = 0) in vec3 aP;
 layout(location = 1) in vec3 aN;
 layout(location = 2) in vec4 aC;
 layout(location = 3) in float aE;
-layout(location = 4) in float aM;
 uniform mat4 uMVP;
 uniform float uPx;
 out vec4 vC;
@@ -230,7 +275,7 @@ fn mat4_mul(a: &[f32; 16], b: &[f32; 16]) -> [f32; 16] {
 
 impl Renderer {
     pub fn new(gl: Gl) -> Result<Renderer, String> {
-        let scene_prog = program(&gl, SCENE_VS, SCENE_FS, &["uMVP", "uView", "uLight", "uUnlit", "uLine", "uDim", "uFog", "uGlowP", "uGlowC", "uGlowN"])?;
+        let scene_prog = program(&gl, SCENE_VS, SCENE_FS, &["uMVP", "uLight", "uSky", "uGround", "uEye", "uMat", "uFx", "uFill", "uRim", "uFog", "uLP", "uLC", "uLN", "uLine", "uDim"])?;
         let ui_prog = program(&gl, UI_VS, UI_FS, &["uScreen", "uTex", "uRGBA"])?;
         let sky_prog = program(&gl, SKY_VS, SKY_FS, &["uMVP", "uPx"])?;
         let font = Font::load();
@@ -349,43 +394,97 @@ impl Renderer {
         }
     }
 
-    /// An object's triangles (solid, then see-through) and its edges, one run after the other.
+    /// An object's triangles (solid, then see-through) and its edges, one run after the other. The normals as Spider Paint's
+    /// (its SMOOTH switch, on by default): at each corner the faces meeting there within 40° (less for a hard material:
+    /// soft) are averaged by their area, so curved surfaces shade smoothly and edges stay sharp.
     fn object_verts(&self, o: &spi3derr::scene::Object, pal: &HashMap<String, Material>) -> (Vec<Vert>, i32, i32, i32) {
         let m = &o.mesh;
         let (mut solid, mut clear, mut lines) = (vec![], vec![], vec![]);
         let rel = |p: V3| [(p[0] - self.origin[0]) as f32, (p[1] - self.origin[1]) as f32, (p[2] - self.origin[2]) as f32];
-        let mut last: Option<(Option<&str>, Option<&str>, [u8; 4], f32, f32)> = None;
-        for f in &m.faces {
-            if f.v.len() < 3 || f.v.iter().any(|&i| i as usize >= m.positions.len()) {
+        struct Surf {
+            c: [u8; 4],
+            e: f32,
+            m: f32,
+            r: f32,
+            soft: f32,
+        }
+        let mut cache: HashMap<(Option<&str>, Option<&str>), usize> = HashMap::new();
+        let mut surfs: Vec<Surf> = vec![];
+        let ok = |f: &spi3derr::mesh::Face| f.v.len() >= 3 && f.v.iter().all(|&i| (i as usize) < m.positions.len());
+        let face_surf: Vec<usize> = m
+            .faces
+            .iter()
+            .map(|f| {
+                *cache.entry((f.mat.as_deref(), f.color.as_deref())).or_insert_with(|| {
+                    let s = match f.mat.as_ref().and_then(|n| pal.get(n)) {
+                        Some(mt) => Surf { c: rgba(mt.rgb(), mt.alpha), e: (mt.emit.clamp(0.0, 5.0) * o.emit_k) as f32, m: mt.metal.clamp(0.0, 1.0) as f32, r: mt.rough.clamp(0.0, 1.0) as f32, soft: mt.soft.clamp(0.0, 1.0) as f32 },
+                        None => Surf { c: rgba(hex_rgb(f.color.as_deref().unwrap_or("#c8c8c8")), 1.0), e: 0.0, m: 0.0, r: 0.7, soft: 0.0 },
+                    };
+                    surfs.push(s);
+                    surfs.len() - 1
+                })
+            })
+            .collect();
+        // the faces' area normals, and which faces meet at each point (points that lie together count as one)
+        let area: Vec<V3> = m.faces.iter().map(|f| if ok(f) { newell_area(&f.v.iter().map(|&i| m.positions[i as usize]).collect::<Vec<_>>()) } else { [0.0, 1.0, 0.0] }).collect();
+        let unit: Vec<V3> = area.iter().map(|n| if len(*n) > 0.0 { norm(*n) } else { [0.0, 1.0, 0.0] }).collect();
+        let q = (m.bounds().radius.max(1e-9)) * 1e-6;
+        let key = |p: V3| ((p[0] / q).round() as i64, (p[1] / q).round() as i64, (p[2] / q).round() as i64);
+        let mut at: HashMap<(i64, i64, i64), Vec<u32>> = HashMap::with_capacity(m.positions.len());
+        for (i, f) in m.faces.iter().enumerate() {
+            if !ok(f) {
                 continue;
             }
-            let (c, e, mt) = match last {
-                Some((a, b, c, e, mt)) if a == f.mat.as_deref() && b == f.color.as_deref() => (c, e, mt),
-                _ => {
-                    let (rgb, alpha, emit, metal) = match f.mat.as_ref().and_then(|n| pal.get(n)) {
-                        Some(mt) => (mt.rgb(), mt.alpha, mt.emit, mt.metal),
-                        None => (hex_rgb(f.color.as_deref().unwrap_or("#c8c8c8")), 1.0, 0.0, 0.0),
-                    };
-                    let c = [rgb[0], rgb[1], rgb[2], (alpha.clamp(0.0, 1.0) * 255.0).round() as u8];
-                    let e = (emit * o.emit_k) as f32;
-                    let mt = metal.clamp(0.0, 1.0) as f32;
-                    last = Some((f.mat.as_deref(), f.color.as_deref(), c, e, mt));
-                    (c, e, mt)
-                }
-            };
-            let pts: Vec<V3> = f.v.iter().map(|&i| m.positions[i as usize]).collect();
-            let n = norm(newell(&pts));
-            let n = [n[0] as f32, n[1] as f32, n[2] as f32];
-            let out = if c[3] < 255 { &mut clear } else { &mut solid };
-            for k in 1..pts.len() - 1 {
-                for p in [pts[0], pts[k], pts[k + 1]] {
-                    out.push(Vert { p: rel(p), n, c, e, m: mt });
+            for &k in &f.v {
+                let l = at.entry(key(m.positions[k as usize])).or_default();
+                if l.last() != Some(&(i as u32)) {
+                    l.push(i as u32);
                 }
             }
-            for k in 0..pts.len() {
-                let (a, b) = (pts[k], pts[(k + 1) % pts.len()]);
-                for p in [a, b] {
-                    lines.push(Vert { p: rel(p), n, c: [0, 0, 0, 255], e: 0.0, m: 0.0 });
+        }
+        const CREASE: f64 = 40.0;
+        let corner = |i: usize, p: V3| -> [f32; 3] {
+            let si = surfs[face_surf[i]].soft as f64;
+            let mut sum = [0.0; 3];
+            for &j in at.get(&key(p)).map(|v| v.as_slice()).unwrap_or(&[]) {
+                let j = j as usize;
+                let sj = surfs[face_surf[j]].soft as f64;
+                // (the harder material rules: soft 0 keeps every edge hard, from 0.5 up the whole crease angle is allowed)
+                if i != j && si.min(sj) <= 0.0 {
+                    continue;
+                }
+                let k = 1.0f64.min(2.0 * si.min(sj));
+                if dot(unit[i], unit[j]) < (CREASE * k).to_radians().cos() - 1e-12 {
+                    continue;
+                }
+                sum = add(sum, area[j]);
+            }
+            let n = if len(sum) > 0.0 { norm(sum) } else { unit[i] };
+            [n[0] as f32, n[1] as f32, n[2] as f32]
+        };
+        let mut edge_seen: std::collections::HashSet<(u32, u32)> = std::collections::HashSet::new();
+        let edges_too = m.faces.len() <= 300_000; // (3Draft: a bigger mesh has no edge lines)
+        for (fi, f) in m.faces.iter().enumerate() {
+            if !ok(f) {
+                continue;
+            }
+            let su = &surfs[face_surf[fi]];
+            let pts: Vec<V3> = f.v.iter().map(|&i| m.positions[i as usize]).collect();
+            let ns: Vec<[f32; 3]> = pts.iter().map(|p| corner(fi, *p)).collect();
+            let out = if su.c[3] < 255 { &mut clear } else { &mut solid };
+            for k in 1..pts.len() - 1 {
+                for c in [0, k, k + 1] {
+                    out.push(Vert { p: rel(pts[c]), n: ns[c], c: su.c, e: su.e, m: su.m, r: su.r, soft: su.soft });
+                }
+            }
+            // each edge once (3Draft buildEdges): its lines are see-through, so twice would be darker
+            for k in 0..if edges_too { f.v.len() } else { 0 } {
+                let (ia, ib) = (f.v[k], f.v[(k + 1) % f.v.len()]);
+                if !edge_seen.insert(if ia < ib { (ia, ib) } else { (ib, ia) }) {
+                    continue;
+                }
+                for p in [m.positions[ia as usize], m.positions[ib as usize]] {
+                    lines.push(Vert { p: rel(p), n: ns[0], c: [0, 0, 0, 255], e: 0.0, m: 0.0, r: 0.7, soft: 0.0 });
                 }
             }
         }
@@ -403,7 +502,7 @@ impl Renderer {
             .map(|p| {
                 far = far.max(len(sub(p.at, self.origin)));
                 let c = [(p.rgb[0] as f32 * p.b) as u8, (p.rgb[1] as f32 * p.b) as u8, (p.rgb[2] as f32 * p.b) as u8, 255];
-                Vert { p: [(p.at[0] - self.origin[0]) as f32, (p.at[1] - self.origin[1]) as f32, (p.at[2] - self.origin[2]) as f32], n: [0.0; 3], c, e: p.big as f32, m: 0.0 }
+                Vert { p: [(p.at[0] - self.origin[0]) as f32, (p.at[1] - self.origin[1]) as f32, (p.at[2] - self.origin[2]) as f32], n: [0.0; 3], c, e: p.big as f32, m: 0.0, r: 0.0, soft: 0.0 }
             })
             .collect();
         let (mut vao, mut vbo) = (0, 0);
@@ -461,7 +560,11 @@ impl Renderer {
         self.sync(&app.scene);
         let gl = &self.gl;
         let look = app.look();
-        let back = app.backdrop();
+        // (the theme's ground as Spider Paint's: #121210)
+        let back = match app.backdrop() {
+            c if c == spi3derr::render::GROUND => [18, 18, 16],
+            c => c,
+        };
         unsafe {
             (gl.glViewport)(x, win_h - y - h, w, h);
             (gl.glEnable)(gl::SCISSOR_TEST);
@@ -487,10 +590,15 @@ impl Renderer {
         if look.fog > 0.0 {
             far = far.min(look.fog * 1.5);
         }
-        let near = if app.car.is_some() { 0.05 } else { (app.unit * 0.005).max(1e-5) };
+        // the near plane as far out as the scene allows (seen from outside, a tenth of the way to it): depth stays exact
+        // enough for faces that touch (a 24-bit depth buffer, not the browser's reversed depth)
+        let base = if app.car.is_some() { 0.05 } else { (app.unit * 0.005).max(1e-5) };
+        let gap = if b.radius.is_finite() { len(sub(b.center, cam.eye)) - b.radius } else { 0.0 };
+        let near = if app.car.is_none() && gap > 0.0 { base.max(gap * 0.1) } else { base };
         let far = far.max(near * 1000.0);
         let aspect = w as f64 / h as f64;
-        let fovy = if w >= h { cam.fov } else { 2.0 * ((cam.fov / 2.0).tan() / aspect).atan() };
+        let short = app.lens(w as f64, h as f64);
+        let fovy = if w >= h { short } else { 2.0 * ((short / 2.0).tan() / aspect).atan() };
         let t = 1.0 / (fovy / 2.0).tan();
         let proj: [f32; 16] = [
             (t / aspect) as f32, 0.0, 0.0, 0.0,
@@ -499,8 +607,6 @@ impl Renderer {
             0.0, 0.0, (2.0 * far * near / (near - far)) as f32, 0.0,
         ];
         let mvp = mat4_mul(&proj, &view);
-        let to_eye = mul(f, -1.0);
-        let light = norm(add(add(mul(to_eye, 0.55), mul(r, -0.35)), mul(u, 0.75)));
         if look.glow {
             let key = (self.geo_gen, look.hidden.clone());
             if self.lights_key.as_ref() != Some(&key) {
@@ -515,7 +621,7 @@ impl Renderer {
         }
         let n_lights = if look.glow { self.lights.len().min(16) } else { 0 };
         let glow_p: Vec<f32> = self.lights.iter().take(16).flat_map(|l| [l[0], l[1], l[2], l[3]]).collect();
-        let glow_c: Vec<f32> = self.lights.iter().take(16).flat_map(|l| [l[4], l[5], l[6]]).collect();
+        let glow_c: Vec<f32> = self.lights.iter().take(16).flat_map(|l| [l[4], l[5], l[6], 0.0]).collect();
         let gl = &self.gl;
         unsafe {
             if let Some((vao, _, n, far_sky)) = self.sky {
@@ -532,17 +638,28 @@ impl Renderer {
             let p = &self.scene_prog;
             (gl.glUseProgram)(p.id);
             (gl.glUniformMatrix4fv)(p.u["uMVP"], 1, gl::FALSE, mvp.as_ptr());
-            (gl.glUniformMatrix4fv)(p.u["uView"], 1, gl::FALSE, view.as_ptr());
-            (gl.glUniform3f)(p.u["uLight"], light[0] as f32, light[1] as f32, light[2] as f32);
-            (gl.glUniform1i)(p.u["uUnlit"], look.unlit as i32);
+            // Spider Paint's light: the studio rig placed by the camera (key upper left in front, fill from the right, rim from
+            // behind and above), the hemisphere of sky and ground, its material numbers (engine defaultLight / defaultMaterial)
+            let rig = |a: f64, b: f64, c: f64| norm(add(add(mul(f, -a), mul(r, b)), mul(u, c)));
+            let (key, fill, rim) = (rig(0.7, -0.5, 0.6), rig(0.6, 0.8, 0.1), rig(-0.8, 0.3, 0.5));
+            (gl.glUniform4f)(p.u["uLight"], key[0] as f32, key[1] as f32, key[2] as f32, look.unlit as i32 as f32);
+            (gl.glUniform4f)(p.u["uSky"], 1.0, 0.97, 0.92, 0.0);
+            (gl.glUniform4f)(p.u["uGround"], 0.42, 0.38, 0.36, 0.0);
+            (gl.glUniform4f)(p.u["uEye"], eye[0] as f32, eye[1] as f32, eye[2] as f32, 0.0);
+            (gl.glUniform4f)(p.u["uMat"], 0.62, 0.78, 0.2, 30.0);
+            (gl.glUniform4f)(p.u["uFx"], 0.0, 1.0, 0.0, 1.0);
+            (gl.glUniform4f)(p.u["uFill"], fill[0] as f32, fill[1] as f32, fill[2] as f32, 0.4);
+            (gl.glUniform4f)(p.u["uRim"], rim[0] as f32, rim[1] as f32, rim[2] as f32, 1.0);
             (gl.glUniform1i)(p.u["uLine"], 0);
-            let fr = look.fog_rgb;
+            (gl.glUniform1i)(p.u["uDim"], 0);
+            let fr = if look.fog_rgb == spi3derr::render::GROUND { [18, 18, 16] } else { look.fog_rgb };
             (gl.glUniform4f)(p.u["uFog"], fr[0] as f32 / 255.0, fr[1] as f32 / 255.0, fr[2] as f32 / 255.0, look.fog as f32);
-            (gl.glUniform1i)(p.u["uGlowN"], n_lights as i32);
+            (gl.glUniform1f)(p.u["uLN"], n_lights as f32);
             if n_lights > 0 {
-                (gl.glUniform4fv)(p.u["uGlowP"], n_lights as i32, glow_p.as_ptr());
-                (gl.glUniform3fv)(p.u["uGlowC"], n_lights as i32, glow_c.as_ptr());
+                (gl.glUniform4fv)(p.u["uLP"], n_lights as i32, glow_p.as_ptr());
+                (gl.glUniform4fv)(p.u["uLC"], n_lights as i32, glow_c.as_ptr());
             }
+            (gl.glEnable)(gl::MULTISAMPLE);
             (gl.glEnable)(gl::DEPTH_TEST);
             (gl.glDepthFunc)(gl::LEQUAL);
             (gl.glDepthMask)(gl::TRUE);
@@ -565,6 +682,8 @@ impl Renderer {
             (gl.glDisable)(gl::POLYGON_OFFSET_FILL);
             if look.outline {
                 (gl.glUniform1i)(p.u["uLine"], 1);
+                (gl.glEnable)(gl::BLEND);
+                (gl.glBlendFunc)(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
                 for (i, o) in self.objs.iter().enumerate() {
                     if o.lines == 0 || !seen(o, i) {
                         continue;
@@ -573,6 +692,7 @@ impl Renderer {
                     (gl.glDrawArrays)(gl::LINES, o.solid + o.clear, o.lines);
                 }
                 (gl.glUniform1i)(p.u["uLine"], 0);
+                (gl.glDisable)(gl::BLEND);
             }
             // the see-through faces: the far objects first, blended, without writing depth
             let mut order: Vec<(f64, usize)> = self.objs.iter().enumerate().filter(|(i, o)| o.clear > 0 && seen(o, *i)).map(|(i, o)| (len(sub(o.center, cam.eye)), i)).collect();
@@ -700,6 +820,22 @@ impl Renderer {
     }
 }
 
+fn rgba(c: [u8; 3], alpha: f64) -> [u8; 4] {
+    [c[0], c[1], c[2], (alpha.clamp(0.0, 1.0) * 255.0).round() as u8]
+}
+
+/// A polygon's normal, as long as twice its area (Newell).
+fn newell_area(pts: &[V3]) -> V3 {
+    let mut n = [0.0; 3];
+    for i in 0..pts.len() {
+        let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
+        n[0] += (a[1] - b[1]) * (a[2] + b[2]);
+        n[1] += (a[2] - b[2]) * (a[0] + b[0]);
+        n[2] += (a[0] - b[0]) * (a[1] + b[1]);
+    }
+    n
+}
+
 unsafe fn vert_layout(gl: &Gl) {
     let st = std::mem::size_of::<Vert>() as i32;
     (gl.glVertexAttribPointer)(0, 3, gl::FLOAT, gl::FALSE, st, std::ptr::null());
@@ -707,7 +843,9 @@ unsafe fn vert_layout(gl: &Gl) {
     (gl.glVertexAttribPointer)(2, 4, gl::UNSIGNED_BYTE, gl::TRUE, st, 24 as *const c_void);
     (gl.glVertexAttribPointer)(3, 1, gl::FLOAT, gl::FALSE, st, 28 as *const c_void);
     (gl.glVertexAttribPointer)(4, 1, gl::FLOAT, gl::FALSE, st, 32 as *const c_void);
-    for i in 0..5 {
+    (gl.glVertexAttribPointer)(5, 1, gl::FLOAT, gl::FALSE, st, 36 as *const c_void);
+    (gl.glVertexAttribPointer)(6, 1, gl::FLOAT, gl::FALSE, st, 40 as *const c_void);
+    for i in 0..7 {
         (gl.glEnableVertexAttribArray)(i);
     }
 }

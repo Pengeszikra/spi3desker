@@ -24,11 +24,12 @@ the handbrake; here the window knows when a key is let go).
 
 - **The window, without crates:** Cocoa through the Objective-C runtime on macOS (an `NSOpenGLView`, OpenGL 4.1 on Apple
   silicon), Xlib + GLX opened with `dlopen` on Linux. Both give the same few events to the workshop.
-- **The picture:** each object has its own vertex buffer, made again only when it changes; lit as the software renderer
-  lights it (a light from the camera's upper left, flat faces, emission, see-through faces after the solid ones, the light
-  off: only what glows), the glow lights (**C**: the emitting faces gathered into up to 16 lights that light what is near
-  them, per pixel), with the fog and the background colour of the scene, the edges when the outline is on, the sky's
-  points. The vertices are relative to the scene's middle, so a map in metres stays exact.
+- **The picture looks like Spider Paint's:** the fragment shader is 3Draft's WebGL2 one (the plain look with the studio
+  rig: key, fill and rim light placed by the camera, the sky / ground hemisphere, highlights, metal mirroring, soft
+  materials, the glow lights of **C**, emission, the fog by distance), the normals smoothed as its SMOOTH switch does,
+  4× multisampling, the edge lines as its EDGES, Spider Paint's lens (35° across the longer side) and start view, and the
+  file's `view` (light, glow, edges, background, fog, camera). Side by side with Spider Paint's WebGL2 view the colours
+  match to the pixel value. Each object has its own vertex buffer, made again only when it changes. The vertices are relative to the scene's middle, so a map in metres stays exact.
 - **The workshop on top:** spi3derr's `App` with `gpu` set: it still makes its small software frame for the pointer (what
   is under the cursor), and draws its overlays (the cursor, the ticks, the tools, the edit mode's points and lines) on a
   layer at the window's resolution, so they are sharp.

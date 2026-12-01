@@ -22,6 +22,7 @@ pub const DEPTH_TEST: GLenum = 0x0B71;
 pub const BLEND: GLenum = 0x0BE2;
 pub const SCISSOR_TEST: GLenum = 0x0C11;
 pub const CULL_FACE: GLenum = 0x0B44;
+pub const MULTISAMPLE: GLenum = 0x809D;
 pub const POLYGON_OFFSET_FILL: GLenum = 0x8037;
 pub const PROGRAM_POINT_SIZE: GLenum = 0x8642;
 pub const FRAMEBUFFER_SRGB: GLenum = 0x8DB9;

@@ -1,7 +1,7 @@
 [package]
 name = "spi3desker"
-# the 3Draft / Spider-Paint date scheme (YY.M.DNNN): 26.12.1003 = 26.12.1.003
-version = "26.12.1003"
+# the 3Draft / Spider-Paint date scheme (YY.M.DNNN): 26.12.1004 = 26.12.1.004
+version = "26.12.1004"
 edition = "2021"
 description = "spi3der's 3D workshop as a desktop window: the workshop of spi3derr drawn on the GPU (OpenGL), Rust with nothing but the standard library"
 license = "MIT"
@@ -13,8 +13,8 @@ categories = ["graphics", "rendering"]
 include = ["src/**", "assets/font.bin", "Cargo.toml", "README.md", "LICENSE"]
 
 [dependencies]
-# crates.io when published (spi3derr 26.12.1006 or newer: the library with App.gpu), the repository while building from git
-spi3derr = { version = "26.12.1006", git = "https://github.com/Pengeszikra/spi3derr" }
+# crates.io when published (spi3derr 26.12.1007 or newer: the library with App.gpu and Spider Paint's lens), the repository while building from git
+spi3derr = { version = "26.12.1007", git = "https://github.com/Pengeszikra/spi3derr" }
 
 [profile.release]
 opt-level = 3

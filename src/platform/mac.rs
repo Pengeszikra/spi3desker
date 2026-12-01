@@ -156,10 +156,16 @@ impl MacWindow {
             let _: () = m1(window, "setAcceptsMouseMovedEvents:", 1u8);
             let _: () = m0(window, "center");
 
-            // NSOpenGLPFAOpenGLProfile 3.2 core, colour 24, alpha 8, depth 24, double buffered, accelerated
-            let attrs: [u32; 12] = [99, 0x3200, 8, 24, 11, 8, 12, 24, 5, 73, 0, 0];
+            // NSOpenGLPFAOpenGLProfile 3.2 core, colour 24, alpha 8, depth 24, double buffered, accelerated, 4× multisampled
+            // (as the browser's canvas; without it if refused)
+            let attrs: [u32; 17] = [99, 0x3200, 8, 24, 11, 8, 12, 24, 5, 73, 59, 55, 1, 56, 4, 0, 0];
+            let plain: [u32; 12] = [99, 0x3200, 8, 24, 11, 8, 12, 24, 5, 73, 0, 0];
             let pf: Id = m0(class("NSOpenGLPixelFormat"), "alloc");
-            let pf: Id = m1(pf, "initWithAttributes:", attrs.as_ptr());
+            let mut pf: Id = m1(pf, "initWithAttributes:", attrs.as_ptr());
+            if pf.is_null() {
+                let p2: Id = m0(class("NSOpenGLPixelFormat"), "alloc");
+                pf = m1(p2, "initWithAttributes:", plain.as_ptr());
+            }
             if pf.is_null() {
                 return Err("no OpenGL 3.2 core pixel format".into());
             }

@@ -22,6 +22,7 @@ const USAGE: &str = "spi3desker: spi3der's 3D workshop in a desktop window (GPU)
   spi3desker [scene] [--size 1280x800] [--no-store]
   spi3desker [scene] --shot frame.png [--frames N]     draw, save a PNG, quit
   spi3desker [scene] --do \"/fog 2k; /bg dusk\"          commands at the start, as if typed
+  spi3desker [scene] --cam ex,ey,ez,tx,ty,tz[,fov]       the eye, the point it looks at, the lens across the long side (°)
 
 ? in the window: the help. Enter: a /command. SPI3DESKER_FONT=18: the text's cell height (points).
 The MCP: the window listens like spi3derr (127.0.0.1:7373); spi3derr --mcp passes an AI's tool calls to it.";
@@ -39,7 +40,7 @@ fn main() {
     let opt = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     let flag = |name: &str| args.iter().any(|a| a == name);
     let mut skip = vec![];
-    for n in ["--size", "--shot", "--frames", "--store", "--do"] {
+    for n in ["--size", "--shot", "--frames", "--store", "--do", "--cam"] {
         if let Some(i) = args.iter().position(|a| a == n) {
             skip.push(i + 1);
         }
@@ -56,21 +57,49 @@ fn main() {
     let dir = if flag("--no-store") { None } else { opt("--store").map(std::path::PathBuf::from).or_else(spi3derr::store::default_dir) };
     let mut a = App::new(scene, spi3derr::store::Store::open(dir));
     a.gpu = true;
-    // --do "/fog 2k; /bg dusk": commands as if typed after Enter
-    for c in opt("--do").unwrap_or_default().split(';').map(str::trim).filter(|c| !c.is_empty()) {
-        a.command(c);
-    }
+    a.sp_lens = true;
     let shot = opt("--shot");
-    if let Err(e) = run(&mut a, w, h, shot.as_deref(), opt("--frames").and_then(|n| n.parse().ok()).unwrap_or(3)) {
+    let start = Start { cam: opt("--cam"), run: opt("--do") };
+    if let Err(e) = run(&mut a, w, h, shot.as_deref(), opt("--frames").and_then(|n| n.parse().ok()).unwrap_or(3), start) {
         eprintln!("spi3desker: {e}");
         std::process::exit(1);
     }
 }
 
-fn run(a: &mut App, w: usize, h: usize, shot: Option<&str>, frames: usize) -> Result<(), String> {
+/// What the command line asks for once the window is there: --cam, --do.
+struct Start {
+    cam: Option<String>,
+    run: Option<String>,
+}
+
+fn run(a: &mut App, w: usize, h: usize, shot: Option<&str>, frames: usize, start: Start) -> Result<(), String> {
     let mut win = platform::open("spi3desker", w, h)?;
     let gl = gl::Gl::load(&mut |n| win.proc_address(n))?;
     let mut r = gpu::Renderer::new(gl)?;
+    {
+        // the start view framed for this window (Spider Paint's lens), then what the command line asked for
+        let font_pt: f64 = std::env::var("SPI3DESKER_FONT").ok().and_then(|s| s.parse().ok()).unwrap_or(18.0);
+        let (sc, size) = (win.scale(), win.size());
+        let cell = ((font_pt * sc / 2.0).round().max(4.0), (font_pt * sc).round().max(8.0));
+        a.size = (((size.0 as f64) / cell.0).floor().max(10.0) as usize, ((size.1 as f64) / cell.1).floor().max(4.0) as usize);
+        a.fit();
+        // --cam ex,ey,ez,tx,ty,tz[,fov°]: the eye, looking at a point (to line the picture up with another viewer's); the lens
+        // as Spider Paint counts it (across the longer side)
+        if let Some(c) = &start.cam {
+            let v: Vec<f64> = c.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            if v.len() >= 6 {
+                a.cam.eye = [v[0], v[1], v[2]];
+                a.cam.look_at([v[3], v[4], v[5]]);
+                if let Some(f) = v.get(6) {
+                    a.cam.fov = f.to_radians();
+                }
+            }
+        }
+        // --do "/fog 2k; /bg dusk": commands as if typed after Enter
+        for c in start.run.as_deref().unwrap_or("").split(';').map(str::trim).filter(|c| !c.is_empty()) {
+            a.command(c);
+        }
+    }
     if shot.is_none() {
         a.mcp_port = spi3derr::mcp::port();
         a.mcp = spi3derr::mcp::listen(a.mcp_port);

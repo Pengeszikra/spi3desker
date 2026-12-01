@@ -79,9 +79,14 @@ impl XWindow {
             let root = (x.XRootWindow)(dpy, screen);
             // GLX_X_RENDERABLE, GLX_DRAWABLE_TYPE window, GLX_RENDER_TYPE rgba, GLX_X_VISUAL_TYPE truecolor, 8 8 8 8, depth 24,
             // double buffered
-            let attrs: [c_int; 23] = [0x8012, 1, 0x8010, 1, 0x8011, 1, 0x22, 0x8002, 8, 8, 9, 8, 10, 8, 11, 8, 12, 24, 5, 1, 0, 0, 0];
+            // (+ 4× multisampling, as the browser's canvas has; without it if there is none)
+            let attrs: [c_int; 27] = [0x8012, 1, 0x8010, 1, 0x8011, 1, 0x22, 0x8002, 8, 8, 9, 8, 10, 8, 11, 8, 12, 24, 5, 1, 100000, 1, 100001, 4, 0, 0, 0];
             let mut n = 0;
-            let cfgs = (g.glXChooseFBConfig)(dpy, screen, attrs.as_ptr(), &mut n);
+            let mut cfgs = (g.glXChooseFBConfig)(dpy, screen, attrs.as_ptr(), &mut n);
+            if cfgs.is_null() || n == 0 {
+                let plain: [c_int; 21] = [0x8012, 1, 0x8010, 1, 0x8011, 1, 0x22, 0x8002, 8, 8, 9, 8, 10, 8, 11, 8, 12, 24, 5, 1, 0];
+                cfgs = (g.glXChooseFBConfig)(dpy, screen, plain.as_ptr(), &mut n);
+            }
             if cfgs.is_null() || n == 0 {
                 return Err("no GLX frame buffer config".into());
             }
