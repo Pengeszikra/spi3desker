@@ -9,7 +9,7 @@ source = "git+https://github.com/Pengeszikra/spi3derr#7757af6a284641c70fe3d7d4c4
 
 [[package]]
 name = "spi3desker"
-version = "26.12.1002"
+version = "26.12.1003"
 dependencies = [
  "spi3derr",
 ]

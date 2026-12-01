@@ -5,10 +5,10 @@ Spider Paint's 3D workshop as a **desktop window**, in Rust with nothing but the
 picture drawn on the **GPU** (OpenGL 3.3 core). There is no more UI than the terminal program has: the status line, the
 Enter box, the help and the lists are text cells drawn over the picture.
 
-![Driving in Pomáz with fog and a sky background](assets/drive.png)
+![Driving in Pomáz with fog and a sky background](https://raw.githubusercontent.com/Pengeszikra/spi3desker/main/assets/drive.png)
 
 ```sh
-cargo install --git https://github.com/Pengeszikra/spi3desker
+cargo install spi3desker        # or: cargo install --git https://github.com/Pengeszikra/spi3desker
 spi3desker                       # the globe
 spi3desker bridge                # a scene of the model library 3draft-models (fetched, then kept)
 spi3desker my.3draft --do "/fog 2k; /bg dusk"
@@ -18,7 +18,7 @@ spi3desker my.3draft --do "/fog 2k; /bg dusk"
 T targets, M puts down, G R S move / turn / size, Q edits, 7 the store, L the light, `/drive-car` drives (the arrows, Space
 the handbrake; here the window knows when a key is let go).
 
-![The bridge with the outline on](assets/bridge.png)
+![The bridge with the outline on](https://raw.githubusercontent.com/Pengeszikra/spi3desker/main/assets/bridge.png)
 
 ## How it is made
 
