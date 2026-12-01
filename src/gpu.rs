@@ -23,6 +23,8 @@ struct Vert {
     n: [f32; 3],
     c: [u8; 4],
     e: f32,
+    /// metal: the glow lights tint it less
+    m: f32,
 }
 
 #[repr(C)]
@@ -65,6 +67,10 @@ pub struct Renderer {
     overlay_tex: GLuint,
     font: Font,
     pub info: String,
+    /// the glow lights (relative to the origin): made again when the scene or what is hidden changed
+    lights: Vec<[f32; 7]>,
+    lights_key: Option<(u64, Vec<bool>)>,
+    geo_gen: u64,
 }
 
 const SCENE_VS: &str = r#"#version 330 core
@@ -72,24 +78,45 @@ layout(location = 0) in vec3 aP;
 layout(location = 1) in vec3 aN;
 layout(location = 2) in vec4 aC;
 layout(location = 3) in float aE;
+layout(location = 4) in float aM;
 uniform mat4 uMVP;
 uniform mat4 uView;
-out vec3 vN; out vec4 vC; out float vE; out float vD;
+out vec3 vN; out vec4 vC; out float vE; out float vD; out vec3 vW; out float vM;
 void main() {
   gl_Position = uMVP * vec4(aP, 1.0);
-  vN = aN; vC = aC; vE = aE;
+  vN = aN; vC = aC; vE = aE; vW = aP; vM = aM;
   vD = -(uView * vec4(aP, 1.0)).z;
 }
 "#;
 
 const SCENE_FS: &str = r#"#version 330 core
-in vec3 vN; in vec4 vC; in float vE; in float vD;
+in vec3 vN; in vec4 vC; in float vE; in float vD; in vec3 vW; in float vM;
 uniform vec3 uLight;
 uniform int uUnlit;
 uniform int uLine;
 uniform int uDim;
 uniform vec4 uFog;
+// the glow lights (C): the emitting faces gathered into up to 16 lights, as spi3derr and 3Draft's shader (glowAt)
+uniform vec4 uGlowP[16];
+uniform vec3 uGlowC[16];
+uniform int uGlowN;
 out vec4 o;
+vec3 glowAt(vec3 p, vec3 n) {
+  vec3 sum = vec3(0.0);
+  for (int i = 0; i < uGlowN; i++) {
+    vec3 d = uGlowP[i].xyz - p;
+    float r = uGlowP[i].w;
+    float d2 = dot(d, d);
+    if (d2 >= r * r) continue;
+    float dist = max(sqrt(d2), 0.001);
+    float x = dist / r;
+    float win = pow(clamp(1.0 - x * x * x * x, 0.0, 1.0), 2.0);
+    float s = dist / (r * 0.25);
+    float wrap = max((dot(n, d / dist) + 0.3) / 1.3, 0.0);
+    sum += uGlowC[i] * win / (1.0 + s * s) * wrap * 1.6;
+  }
+  return sum;
+}
 void main() {
   vec3 c;
   if (uLine == 1) {
@@ -98,7 +125,8 @@ void main() {
     vec3 n = normalize(vN);
     if (!gl_FrontFacing) n = -n;
     float s = uUnlit == 1 ? min(vE, 1.0) : min(0.32 + 0.85 * max(dot(n, uLight), 0.0) + vE * 0.4, 1.25);
-    c = vC.rgb * s;
+    vec3 glow = uGlowN > 0 ? glowAt(vW, n) : vec3(0.0);
+    c = vC.rgb * (vec3(s) + glow * (1.0 - vM));
     if (uDim == 1) c = c * 0.35 + 6.0 / 255.0;
   }
   if (uFog.w > 0.0) {
@@ -114,6 +142,7 @@ layout(location = 0) in vec3 aP;
 layout(location = 1) in vec3 aN;
 layout(location = 2) in vec4 aC;
 layout(location = 3) in float aE;
+layout(location = 4) in float aM;
 uniform mat4 uMVP;
 uniform float uPx;
 out vec4 vC;
@@ -201,7 +230,7 @@ fn mat4_mul(a: &[f32; 16], b: &[f32; 16]) -> [f32; 16] {
 
 impl Renderer {
     pub fn new(gl: Gl) -> Result<Renderer, String> {
-        let scene_prog = program(&gl, SCENE_VS, SCENE_FS, &["uMVP", "uView", "uLight", "uUnlit", "uLine", "uDim", "uFog"])?;
+        let scene_prog = program(&gl, SCENE_VS, SCENE_FS, &["uMVP", "uView", "uLight", "uUnlit", "uLine", "uDim", "uFog", "uGlowP", "uGlowC", "uGlowN"])?;
         let ui_prog = program(&gl, UI_VS, UI_FS, &["uScreen", "uTex", "uRGBA"])?;
         let sky_prog = program(&gl, SKY_VS, SKY_FS, &["uMVP", "uPx"])?;
         let font = Font::load();
@@ -223,6 +252,9 @@ impl Renderer {
             overlay_tex: 0,
             font,
             info,
+            lights: vec![],
+            lights_key: None,
+            geo_gen: 0,
         };
         unsafe {
             let g = &r.gl;
@@ -262,6 +294,7 @@ impl Renderer {
         let ps = pal_sig(s);
         let fresh = s.name != self.scene_name || ps != self.pal_sig || s.objects.len() < self.objs.len() / 2;
         if fresh {
+            self.geo_gen += 1;
             self.scene_name = s.name.clone();
             self.pal_sig = ps;
             let b = s.bounds();
@@ -302,6 +335,7 @@ impl Renderer {
                 }
                 self.objs.push(g);
             }
+            self.geo_gen += 1;
             let g = &mut self.objs[i];
             g.sig = sig;
             g.solid = verts.1;
@@ -320,22 +354,23 @@ impl Renderer {
         let m = &o.mesh;
         let (mut solid, mut clear, mut lines) = (vec![], vec![], vec![]);
         let rel = |p: V3| [(p[0] - self.origin[0]) as f32, (p[1] - self.origin[1]) as f32, (p[2] - self.origin[2]) as f32];
-        let mut last: Option<(Option<&str>, Option<&str>, [u8; 4], f32)> = None;
+        let mut last: Option<(Option<&str>, Option<&str>, [u8; 4], f32, f32)> = None;
         for f in &m.faces {
             if f.v.len() < 3 || f.v.iter().any(|&i| i as usize >= m.positions.len()) {
                 continue;
             }
-            let (c, e) = match last {
-                Some((a, b, c, e)) if a == f.mat.as_deref() && b == f.color.as_deref() => (c, e),
+            let (c, e, mt) = match last {
+                Some((a, b, c, e, mt)) if a == f.mat.as_deref() && b == f.color.as_deref() => (c, e, mt),
                 _ => {
-                    let (rgb, alpha, emit) = match f.mat.as_ref().and_then(|n| pal.get(n)) {
-                        Some(mt) => (mt.rgb(), mt.alpha, mt.emit),
-                        None => (hex_rgb(f.color.as_deref().unwrap_or("#c8c8c8")), 1.0, 0.0),
+                    let (rgb, alpha, emit, metal) = match f.mat.as_ref().and_then(|n| pal.get(n)) {
+                        Some(mt) => (mt.rgb(), mt.alpha, mt.emit, mt.metal),
+                        None => (hex_rgb(f.color.as_deref().unwrap_or("#c8c8c8")), 1.0, 0.0, 0.0),
                     };
                     let c = [rgb[0], rgb[1], rgb[2], (alpha.clamp(0.0, 1.0) * 255.0).round() as u8];
                     let e = (emit * o.emit_k) as f32;
-                    last = Some((f.mat.as_deref(), f.color.as_deref(), c, e));
-                    (c, e)
+                    let mt = metal.clamp(0.0, 1.0) as f32;
+                    last = Some((f.mat.as_deref(), f.color.as_deref(), c, e, mt));
+                    (c, e, mt)
                 }
             };
             let pts: Vec<V3> = f.v.iter().map(|&i| m.positions[i as usize]).collect();
@@ -344,13 +379,13 @@ impl Renderer {
             let out = if c[3] < 255 { &mut clear } else { &mut solid };
             for k in 1..pts.len() - 1 {
                 for p in [pts[0], pts[k], pts[k + 1]] {
-                    out.push(Vert { p: rel(p), n, c, e });
+                    out.push(Vert { p: rel(p), n, c, e, m: mt });
                 }
             }
             for k in 0..pts.len() {
                 let (a, b) = (pts[k], pts[(k + 1) % pts.len()]);
                 for p in [a, b] {
-                    lines.push(Vert { p: rel(p), n, c: [0, 0, 0, 255], e: 0.0 });
+                    lines.push(Vert { p: rel(p), n, c: [0, 0, 0, 255], e: 0.0, m: 0.0 });
                 }
             }
         }
@@ -368,7 +403,7 @@ impl Renderer {
             .map(|p| {
                 far = far.max(len(sub(p.at, self.origin)));
                 let c = [(p.rgb[0] as f32 * p.b) as u8, (p.rgb[1] as f32 * p.b) as u8, (p.rgb[2] as f32 * p.b) as u8, 255];
-                Vert { p: [(p.at[0] - self.origin[0]) as f32, (p.at[1] - self.origin[1]) as f32, (p.at[2] - self.origin[2]) as f32], n: [0.0; 3], c, e: p.big as f32 }
+                Vert { p: [(p.at[0] - self.origin[0]) as f32, (p.at[1] - self.origin[1]) as f32, (p.at[2] - self.origin[2]) as f32], n: [0.0; 3], c, e: p.big as f32, m: 0.0 }
             })
             .collect();
         let (mut vao, mut vbo) = (0, 0);
@@ -466,6 +501,22 @@ impl Renderer {
         let mvp = mat4_mul(&proj, &view);
         let to_eye = mul(f, -1.0);
         let light = norm(add(add(mul(to_eye, 0.55), mul(r, -0.35)), mul(u, 0.75)));
+        if look.glow {
+            let key = (self.geo_gen, look.hidden.clone());
+            if self.lights_key.as_ref() != Some(&key) {
+                let pal = app.scene.palette_map();
+                let o = self.origin;
+                self.lights = spi3derr::render::glow_lights(&app.scene, &pal, &look)
+                    .iter()
+                    .map(|l| [(l.at[0] - o[0]) as f32, (l.at[1] - o[1]) as f32, (l.at[2] - o[2]) as f32, l.reach as f32, l.rgb[0] as f32, l.rgb[1] as f32, l.rgb[2] as f32])
+                    .collect();
+                self.lights_key = Some(key);
+            }
+        }
+        let n_lights = if look.glow { self.lights.len().min(16) } else { 0 };
+        let glow_p: Vec<f32> = self.lights.iter().take(16).flat_map(|l| [l[0], l[1], l[2], l[3]]).collect();
+        let glow_c: Vec<f32> = self.lights.iter().take(16).flat_map(|l| [l[4], l[5], l[6]]).collect();
+        let gl = &self.gl;
         unsafe {
             if let Some((vao, _, n, far_sky)) = self.sky {
                 // the stars: far beyond the scene, behind everything
@@ -487,6 +538,11 @@ impl Renderer {
             (gl.glUniform1i)(p.u["uLine"], 0);
             let fr = look.fog_rgb;
             (gl.glUniform4f)(p.u["uFog"], fr[0] as f32 / 255.0, fr[1] as f32 / 255.0, fr[2] as f32 / 255.0, look.fog as f32);
+            (gl.glUniform1i)(p.u["uGlowN"], n_lights as i32);
+            if n_lights > 0 {
+                (gl.glUniform4fv)(p.u["uGlowP"], n_lights as i32, glow_p.as_ptr());
+                (gl.glUniform3fv)(p.u["uGlowC"], n_lights as i32, glow_c.as_ptr());
+            }
             (gl.glEnable)(gl::DEPTH_TEST);
             (gl.glDepthFunc)(gl::LEQUAL);
             (gl.glDepthMask)(gl::TRUE);
@@ -650,7 +706,8 @@ unsafe fn vert_layout(gl: &Gl) {
     (gl.glVertexAttribPointer)(1, 3, gl::FLOAT, gl::FALSE, st, 12 as *const c_void);
     (gl.glVertexAttribPointer)(2, 4, gl::UNSIGNED_BYTE, gl::TRUE, st, 24 as *const c_void);
     (gl.glVertexAttribPointer)(3, 1, gl::FLOAT, gl::FALSE, st, 28 as *const c_void);
-    for i in 0..4 {
+    (gl.glVertexAttribPointer)(4, 1, gl::FLOAT, gl::FALSE, st, 32 as *const c_void);
+    for i in 0..5 {
         (gl.glEnableVertexAttribArray)(i);
     }
 }

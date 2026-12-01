@@ -112,6 +112,8 @@ gl_api! {
     glGetUniformLocation: fn(GLuint, *const GLchar) -> GLint;
     glUniformMatrix4fv: fn(GLint, GLsizei, GLboolean, *const GLfloat);
     glUniform4f: fn(GLint, GLfloat, GLfloat, GLfloat, GLfloat);
+    glUniform4fv: fn(GLint, GLsizei, *const GLfloat);
+    glUniform3fv: fn(GLint, GLsizei, *const GLfloat);
     glUniform3f: fn(GLint, GLfloat, GLfloat, GLfloat);
     glUniform2f: fn(GLint, GLfloat, GLfloat);
     glUniform1f: fn(GLint, GLfloat);

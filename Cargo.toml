@@ -1,6 +1,6 @@
 [package]
 name = "spi3desker"
-version = "26.12.1001"
+version = "26.12.1002"
 edition = "2021"
 description = "spi3der's 3D workshop as a desktop window: the workshop of spi3derr drawn on the GPU (OpenGL), Rust with nothing but the standard library"
 license = "MIT"

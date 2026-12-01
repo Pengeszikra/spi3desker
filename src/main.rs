@@ -178,6 +178,10 @@ fn run(a: &mut App, w: usize, h: usize, shot: Option<&str>, frames: usize) -> Re
             continue;
         }
         a.dirty = false;
+        // the overlays (cursor, ticks) a picture pixel = k × k window pixels, at most ~2 million of them
+        let k = (cell.1 / 2.0).round().max(1.0) as usize;
+        let pic = (cols * rows * 2).max(1) as f64;
+        a.over_k = k.min((2.0e6 / pic).sqrt().floor().max(1.0) as usize);
         let g = a.draw(cols, rows);
         r.draw(a, &g, size, cell);
         drawn += 1;

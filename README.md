@@ -26,17 +26,19 @@ the handbrake; here the window knows when a key is let go).
   silicon), Xlib + GLX opened with `dlopen` on Linux. Both give the same few events to the workshop.
 - **The picture:** each object has its own vertex buffer, made again only when it changes; lit as the software renderer
   lights it (a light from the camera's upper left, flat faces, emission, see-through faces after the solid ones, the light
-  off: only what glows), with the fog and the background colour of the scene, the edges when the outline is on, the sky's
+  off: only what glows), the glow lights (**C**: the emitting faces gathered into up to 16 lights that light what is near
+  them, per pixel), with the fog and the background colour of the scene, the edges when the outline is on, the sky's
   points. The vertices are relative to the scene's middle, so a map in metres stays exact.
 - **The workshop on top:** spi3derr's `App` with `gpu` set: it still makes its small software frame for the pointer (what
-  is under the cursor) and hands over what its overlays drew (the cursor, the ticks, the tools, the edit mode's points).
+  is under the cursor), and draws its overlays (the cursor, the ticks, the tools, the edit mode's points and lines) on a
+  layer at the window's resolution, so they are sharp.
 - **The text:** a glyph atlas made from DejaVu Sans Mono (`tools/font.py` → `assets/font.bin`).
 - **MCP:** the window listens like spi3derr (127.0.0.1:7373), so `spi3derr --mcp` passes an AI's tool calls to it.
 
 `spi3desker --shot frame.png` draws a few frames, saves the last one and quits (a check that the GPU path works);
 `SPI3DESKER_FONT=20` sets the text's cell height in points.
 
-Not yet: the glow lights (C), a sharper cursor (it is drawn at the terminal's resolution), Windows.
+Not yet: Windows.
 
 ## License
 
