@@ -98,7 +98,8 @@ fn run(a: &mut App, w: usize, h: usize, shot: Option<&str>, frames: usize, start
         }
         // --do "/fog 2k; /bg dusk": commands as if typed after Enter
         for c in start.run.as_deref().unwrap_or("").split(';').map(str::trim).filter(|c| !c.is_empty()) {
-            a.command(c);
+            // a - first counts as / here too (Hungarian keyboards)
+            a.command(&c.strip_prefix('-').map_or_else(|| c.to_string(), |r| format!("/{r}")));
         }
     }
     if shot.is_none() {

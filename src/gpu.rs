@@ -465,7 +465,7 @@ impl Renderer {
         (solid, ns, nc, nl)
     }
 
-    /// One frame: the picture (where the grid's cells are '\0'), the overlays, the text. `cell`: a cell's size in pixels.
+    /// One frame: the picture (in `app.pic_rect`, in cells), the overlays, the text. `cell`: a cell's size in pixels.
     pub fn draw(&mut self, app: &App, g: &Grid, size: (usize, usize), cell: (f64, f64)) {
         let (w, h) = size;
         let gl = &self.gl;
@@ -475,18 +475,9 @@ impl Renderer {
             (gl.glClearColor)(bg[0] as f32 / 255.0, bg[1] as f32 / 255.0, bg[2] as f32 / 255.0, 1.0);
             (gl.glClear)(gl::COLOR_BUFFER_BIT | gl::DEPTH_BUFFER_BIT);
         }
-        // the picture: the box of the empty cells
-        let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
-        for y in 0..g.h {
-            for x in 0..g.w {
-                if g.cells[y * g.w + x].ch == '\0' {
-                    x0 = x0.min(x);
-                    y0 = y0.min(y);
-                    x1 = x1.max(x + 1);
-                    y1 = y1.max(y + 1);
-                }
-            }
-        }
+        // the picture: the box the app laid it in (full height; the status line and the bottom line are drawn over it)
+        let (rx, ry, rw, rh) = app.pic_rect;
+        let (x0, y0, x1, y1) = (rx.min(g.w), ry.min(g.h), (rx + rw).min(g.w), (ry + rh).min(g.h));
         if x0 < x1 {
             let (px0, py0) = ((x0 as f64 * cell.0).round() as i32, (y0 as f64 * cell.1).round() as i32);
             // the picture reaches the window's edge when its cells do (no strip left over)
