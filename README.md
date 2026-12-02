@@ -18,6 +18,12 @@ spi3desker my.3draft --do "/fog 2k; /bg dusk"
 T targets, M puts down, G R S move / turn / size, Q edits, 7 the store, L the light, `/drive-car` drives (the arrows, Space
 the handbrake; here the window knows when a key is let go).
 
+**Free models** come through spi3derr's `/import`: `/import chair`, `/import spaceship --max 500`, `/import tree --source
+kaykit` list the low-poly CC0 models of OmniMod (Kenney + KayKit), 3DAssets.dev and Grab3D, Enter puts one down at the cross
+(M puts down more); `/import https://…/model.glb` reads a model file (OBJ + MTL, glTF, GLB, STL, PLY), `/import pdb:1BNA` a
+molecule from the Protein Data Bank. Geometry and colours only; each object keeps its source and licence. Through the MCP:
+`search_assets`, `import_asset`.
+
 ![The bridge with the outline on](https://raw.githubusercontent.com/Pengeszikra/spi3desker/main/assets/bridge.png)
 
 ## How it is made
