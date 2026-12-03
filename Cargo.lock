@@ -4,12 +4,12 @@ version = 4
 
 [[package]]
 name = "spi3derr"
-version = "26.12.4001"
-source = "git+https://github.com/Pengeszikra/spi3derr#8e98fb880a0ea3842cc052361eb5b009fc8a8725"
+version = "26.12.4002"
+source = "git+https://github.com/Pengeszikra/spi3derr#5be0b2851068113f25b96331cce231ad061f6aa8"
 
 [[package]]
 name = "spi3desker"
-version = "26.12.4001"
+version = "26.12.4002"
 dependencies = [
  "spi3derr",
 ]

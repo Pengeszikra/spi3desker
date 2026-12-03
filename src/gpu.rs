@@ -75,6 +75,9 @@ pub struct Renderer {
     lights: Vec<[f32; 7]>,
     lights_key: Option<(u64, Vec<bool>)>,
     geo_gen: u64,
+    /// the edit mode's selected faces (orange, over the object): their own small buffer, made each frame they show
+    sel_vao: GLuint,
+    sel_vbo: GLuint,
 }
 
 const SCENE_VS: &str = r#"#version 330 core
@@ -275,6 +278,8 @@ impl Renderer {
             lights: vec![],
             lights_key: None,
             geo_gen: 0,
+            sel_vao: 0,
+            sel_vbo: 0,
         };
         unsafe {
             let g = &r.gl;
@@ -301,7 +306,8 @@ impl Renderer {
             (g.glTexParameteri)(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, gl::CLAMP_TO_EDGE);
             (g.glGenTextures)(1, &mut r.overlay_tex);
             (g.glBindTexture)(gl::TEXTURE_2D, r.overlay_tex);
-            (g.glTexParameteri)(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, gl::NEAREST);
+            // (linear: a layer finer than the window does not drop the thin lines of the edit mode when it is scaled down)
+            (g.glTexParameteri)(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, gl::LINEAR);
             (g.glTexParameteri)(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, gl::NEAREST);
             (g.glTexParameteri)(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, gl::CLAMP_TO_EDGE);
             (g.glTexParameteri)(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, gl::CLAMP_TO_EDGE);
@@ -635,6 +641,46 @@ impl Renderer {
                 (gl.glDrawArrays)(gl::TRIANGLES, 0, o.solid);
             }
             (gl.glDisable)(gl::POLYGON_OFFSET_FILL);
+            // the edit mode's selected faces: orange, drawn again just in front of the object (as spi3derr's picture tints them)
+            if let (Some(a), false) = (look.active, look.faces.is_empty()) {
+                if let Some(o) = app.scene.objects.get(a).filter(|_| !hidden(a)) {
+                    let m = &o.mesh;
+                    let rel = |p: V3| [(p[0] - self.origin[0]) as f32, (p[1] - self.origin[1]) as f32, (p[2] - self.origin[2]) as f32];
+                    let mut v: Vec<Vert> = vec![];
+                    for &fi in &look.faces {
+                        let Some(f) = m.faces.get(fi) else { continue };
+                        if f.v.len() < 3 || f.v.iter().any(|&i| i as usize >= m.positions.len()) {
+                            continue;
+                        }
+                        let pts: Vec<V3> = f.v.iter().map(|&i| m.positions[i as usize]).collect();
+                        let n = norm(newell_area(&pts));
+                        let n = [n[0] as f32, n[1] as f32, n[2] as f32];
+                        let vert = |p: V3| Vert { p: rel(p), n, c: [235, 140, 50, 255], e: 0.35, m: 0.0, r: 0.7, soft: 0.0 };
+                        for k in 1..pts.len() - 1 {
+                            v.push(vert(pts[0]));
+                            v.push(vert(pts[k]));
+                            v.push(vert(pts[k + 1]));
+                        }
+                    }
+                    if !v.is_empty() {
+                        if self.sel_vao == 0 {
+                            (gl.glGenVertexArrays)(1, &mut self.sel_vao);
+                            (gl.glGenBuffers)(1, &mut self.sel_vbo);
+                            (gl.glBindVertexArray)(self.sel_vao);
+                            (gl.glBindBuffer)(gl::ARRAY_BUFFER, self.sel_vbo);
+                            vert_layout(gl);
+                        }
+                        (gl.glBindVertexArray)(self.sel_vao);
+                        (gl.glBindBuffer)(gl::ARRAY_BUFFER, self.sel_vbo);
+                        (gl.glBufferData)(gl::ARRAY_BUFFER, (v.len() * std::mem::size_of::<Vert>()) as isize, v.as_ptr() as *const c_void, gl::STREAM_DRAW);
+                        (gl.glUniform1i)(p.u["uDim"], 0);
+                        (gl.glEnable)(gl::POLYGON_OFFSET_FILL);
+                        (gl.glPolygonOffset)(-1.0, -2.0);
+                        (gl.glDrawArrays)(gl::TRIANGLES, 0, v.len() as i32);
+                        (gl.glDisable)(gl::POLYGON_OFFSET_FILL);
+                    }
+                }
+            }
             if look.outline {
                 (gl.glUniform1i)(p.u["uLine"], 1);
                 (gl.glEnable)(gl::BLEND);
