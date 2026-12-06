@@ -768,7 +768,10 @@ impl Renderer {
                 }
                 let (x0, y0) = ((x as f32 * cw).round(), (y as f32 * chh).round());
                 let (x1, y1) = (((x + 1) as f32 * cw).round(), ((y + 1) as f32 * chh).round());
-                quad(&mut v, x0, y0, x1, y1, (solid.0, solid.1, solid.0, solid.1), [c.bg[0], c.bg[1], c.bg[2], 255]);
+                if c.bg != spi3derr::hud::CLEAR {
+                    // (a HUD label lets the picture through: no box under it)
+                    quad(&mut v, x0, y0, x1, y1, (solid.0, solid.1, solid.0, solid.1), [c.bg[0], c.bg[1], c.bg[2], 255]);
+                }
                 if c.ch != ' ' {
                     let fg = if c.bold { c.fg.map(|v| v.saturating_add(24)) } else { c.fg };
                     quad(&mut v, x0, y0, x1, y1, uv(f.slot(c.ch)), [fg[0], fg[1], fg[2], 255]);

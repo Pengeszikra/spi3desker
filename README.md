@@ -14,6 +14,8 @@ spi3desker bridge                # a scene of the model library 3draft-models (f
 spi3desker my.3draft --do "/fog 2k; /bg dusk"
 ```
 
+The window starts with Spider Paint's **HUD** (spi3derr's `/hud`): two sticks at the bottom (W A S D; R F and the turn) that fly by levels as a controller's, the round keys between them (esc U tab V Q 0 t spc), zen and enter at the top right, the modes that are on as letters on colours, the first materials on the right. `/hud off` (or `--no-hud`) hides it.
+
 `?` in the window: the help. `Enter`: a `/command`. The keys are spi3derr's: W A S D R F fly, the arrows and a drag turn,
 T targets, M puts down, G R S move / turn / size, Q edits, 7 the store, L the light, `/drive-car` drives (the arrows, Space
 the handbrake; here the window knows when a key is let go).

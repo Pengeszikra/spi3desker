@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 const USAGE: &str = "spi3desker: spi3der's 3D workshop in a desktop window (GPU), the workshop of spi3derr
 
-  spi3desker [scene] [--size 1280x800] [--no-store]
+  spi3desker [scene] [--size 1280x800] [--no-store] [--no-hud]
   spi3desker [scene] --shot frame.png [--frames N]     draw, save a PNG, quit
   spi3desker [scene] --do \"/fog 2k; /bg dusk\"          commands at the start, as if typed
   spi3desker [scene] --cam ex,ey,ez,tx,ty,tz[,fov]       the eye, the point it looks at, the lens across the long side (°)
@@ -62,6 +62,7 @@ fn main() {
     let mut a = App::new(scene, spi3derr::store::Store::open(dir));
     a.gpu = true;
     a.sp_lens = true;
+    a.hud.on = !flag("--no-hud"); // the window starts with the HUD (/hud off, --no-hud: without)
     let shot = opt("--shot");
     let start = Start { cam: opt("--cam"), run: opt("--do") };
     if let Err(e) = run(&mut a, w, h, shot.as_deref(), opt("--frames").and_then(|n| n.parse().ok()).unwrap_or(3), start) {
