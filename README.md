@@ -62,3 +62,10 @@ Not yet: Windows.
 ## License
 
 MIT. The glyphs: DejaVu Sans Mono (Bitstream Vera / DejaVu licence), two emoji silhouettes from Noto Color Emoji (OFL).
+
+## Content responsibility
+
+**We provide the tools. You create the worlds. You are responsible for what you create.**
+(*Mi biztosítjuk az eszközöket. Te teremted a világokat. Te felelsz azért, amit létrehozol.*)
+
+This is a general-purpose 3D creation tool for people and AI agents; the content made with it is its makers' responsibility, not endorsed by the developers. Full text: [DISCLAIMER.md](DISCLAIMER.md) · [magyarul: DISCLAIMER.hu.md](DISCLAIMER.hu.md). It does not change the [LICENSE](LICENSE).
