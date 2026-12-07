@@ -52,7 +52,7 @@ molecule from the Protein Data Bank. Geometry and colours only; each object keep
   is under the cursor), and draws its overlays (the cursor, the ticks, the tools, the edit mode's points and lines) on a
   layer at the window's resolution, so they are sharp.
 - **The text:** a glyph atlas made from DejaVu Sans Mono (`tools/font.py` → `assets/font.bin`).
-- **MCP:** the window listens like spi3derr (127.0.0.1:7373), so `spi3derr --mcp` passes an AI's tool calls to it.
+- **MCP:** the window listens like spi3derr (127.0.0.1:7373), so `spi3derr --mcp` passes an AI's tool calls to it. The modeling skills (`modeling_skill`, `skill://` resources, prompts) come from `spi3derr --mcp` itself (26.12.7004 or newer).
 
 `spi3desker --shot frame.png` draws a few frames, saves the last one and quits (a check that the GPU path works);
 `SPI3DESKER_FONT=20` sets the text's cell height in points.
