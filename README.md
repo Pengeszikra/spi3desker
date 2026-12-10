@@ -22,7 +22,9 @@ arrows to lean it; Alt + drag drags a copy, Ctrl+D puts one beside it), the **bl
 the pointer, `,` `<` `>` turn it, `.` cuts the model along its plane and the smaller part goes), **Ctrl+B** bevel in the
 edit mode (with Spider Paint's fixes for concave corners, flat lines and mixed points), **Ctrl+D** in the edit mode
 doubles the selection, `/stand` or `. .` to stand on the surface and walk (W S A D, Esc), `.` in VV fills under the
-pointer, a see-through **steering wheel** on the HUD while driving, `/lock` and `/unlock`.
+pointer and a kept fill gets a **height handle** (drag its knob to push it out into a solid), the HUD's **gg**, **c+D**
+(alt while the gizmo is on), **YY** and **.** keys, a see-through **steering wheel** on the HUD while driving, `/lock`
+and `/unlock`. The arrows are W A S D everywhere, in the edit mode too (no Shift needed to fly there).
 
 `?` in the window: the help. `Enter`: a `/command`. The keys are spi3derr's: W A S D R F fly, the arrows and a drag turn,
 T targets, M puts down, G R S move / turn / size, Q edits, 7 the store, L the light, `/drive-car` drives (the arrows, Space
