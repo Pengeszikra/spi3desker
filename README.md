@@ -16,6 +16,14 @@ spi3desker my.3draft --do "/fog 2k; /bg dusk"
 
 The window starts with Spider Paint's **HUD** (spi3derr's `/hud`): two sticks at the bottom (W A S D; R F and the turn) that fly by levels as a controller's, the round keys between them (esc U tab V Q 0 t spc), zen and enter at the top right, the modes that are on as letters on colours, the first materials on the right. `/hud off` (or `--no-hud`) hides it. **V V** (or `/vv`) is Spider Paint's vector sketch: a left drag draws on an object or on a virtual sphere round it, a click inside a closed shape fills it with quads, Enter keeps it.
 
+**From Spider-Diorama** (through spi3derr): the **gg gizmo** (G G on a model: drag the ring to turn it round its up, the
+arrows to move it along the surface with its foot following the ground, the dot to slide it, ▲ ▼ to size it, the top
+arrows to lean it; Alt + drag drags a copy, Ctrl+D puts one beside it), the **blade** (Y Y: a katana on the surface under
+the pointer, `,` `<` `>` turn it, `.` cuts the model along its plane and the smaller part goes), **Ctrl+B** bevel in the
+edit mode (with Spider Paint's fixes for concave corners, flat lines and mixed points), **Ctrl+D** in the edit mode
+doubles the selection, `/stand` or `. .` to stand on the surface and walk (W S A D, Esc), `.` in VV fills under the
+pointer, a see-through **steering wheel** on the HUD while driving, `/lock` and `/unlock`.
+
 `?` in the window: the help. `Enter`: a `/command`. The keys are spi3derr's: W A S D R F fly, the arrows and a drag turn,
 T targets, M puts down, G R S move / turn / size, Q edits, 7 the store, L the light, `/drive-car` drives (the arrows, Space
 the handbrake; here the window knows when a key is let go).
