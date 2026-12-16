@@ -16,6 +16,13 @@ spi3desker my.3draft --do "/fog 2k; /bg dusk"
 
 The window starts with Spider Paint's **HUD** (spi3derr's `/hud`): two sticks at the bottom (W A S D; R F and the turn) that fly by levels as a controller's, the round keys between them (esc U tab V Q 0 t spc), zen and enter at the top right, the modes that are on as letters on colours, the first materials on the right. `/hud off` (or `--no-hud`) hides it. **V V** (or `/vv`) is Spider Paint's vector sketch: a left drag draws on an object or on a virtual sphere round it, a click inside a closed shape fills it with quads, Enter keeps it.
 
+**Groups and the free gizmo** (through spi3derr 26.12.16001): Ctrl+G (`/group name`) makes one object of what is
+selected, and a click, Tab, G R S, the gizmo, Ctrl+D, Shift+X, the store and the AI take the whole group; groups nest, Q
+goes into one, Esc comes back out; one thin purple box marks all that is selected. `\` (ű) switches between the gizmo
+standing on the surface and a **free** one (six arrows along the model's own axes or the world's, **g** move, **'** (á)
+turn + size, [X] [Y] [Z], [+] a copy); a gizmo's help is one line at the top in the middle. VV fills what is closed to the
+eye at every size, with straight lines too. The MCP has `group`, `ungroup` and `instance`.
+
 **From Spider-Diorama** (through spi3derr): the **gg gizmo** (G G on a model: drag the ring to turn it round its up, the
 arrows to move it along the surface with its foot following the ground, the dot to slide it, ▲ ▼ to size it, the top
 arrows to lean it; Alt + drag drags a copy, Ctrl+D puts one beside it), the **blade** (Y Y: a katana on the surface under

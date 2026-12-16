@@ -162,7 +162,16 @@ impl XWindow {
         } else if m.ctrl && (0x61..=0x7a).contains(&ks) {
             Key::Ctrl(ks as u8 as char)
         } else {
-            let c = if (0x20..0x100).contains(&ks) {
+            // (ő ű of a Hungarian keyboard are Latin-2 keysyms: ű switches the gizmo)
+            let c = if let Some(c) = match ks {
+                0x1fb => Some('ű'),
+                0x1db => Some('Ű'),
+                0x1f5 => Some('ő'),
+                0x1d5 => Some('Ő'),
+                _ => None,
+            } {
+                Some(c)
+            } else if (0x20..0x100).contains(&ks) {
                 char::from_u32(ks as u32)
             } else if ks & 0xff00_0000 == 0x0100_0000 {
                 char::from_u32((ks & 0xff_ffff) as u32)
