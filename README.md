@@ -16,6 +16,8 @@ spi3desker my.3draft --do "/fog 2k; /bg dusk"
 
 The window starts with Spider Paint's **HUD** (spi3derr's `/hud`): two sticks at the bottom (W A S D; R F and the turn) that fly by levels as a controller's, the round keys between them (esc U tab V Q 0 t spc), zen and enter at the top right, the modes that are on as letters on colours, the first materials on the right. `/hud off` (or `--no-hud`) hides it. **V V** (or `/vv`) is Spider Paint's vector sketch: a left drag draws on an object or on a virtual sphere round it, a click inside a closed shape fills it with quads, Enter keeps it.
 
+**The 3Draft scene file v3** (through spi3derr 26.12.20001): scenes load in v1, v2 and v3 and are saved as v3, spider-paint's compact form (every material once per mesh, faces as point-index lists; about a third to a half of the old size); `spi3derr --pack` rewrites old files.
+
 **Groups and the free gizmo** (through spi3derr 26.12.16001): Ctrl+G (`/group name`) makes one object of what is
 selected, and a click, Tab, G R S, the gizmo, Ctrl+D, Shift+X, the store and the AI take the whole group; groups nest, Q
 goes into one, Esc comes back out; one thin purple box marks all that is selected. `\` (ű) switches between the gizmo
