@@ -218,12 +218,14 @@ fn fnv(h: &mut u64, x: u64) {
 
 fn obj_sig(o: &spi3derr::scene::Object) -> u64 {
     let mut h = 0xcbf2_9ce4_8422_2325u64;
-    fnv(&mut h, o.mesh.positions.len() as u64);
-    fnv(&mut h, o.mesh.faces.len() as u64);
-    for p in &o.mesh.positions {
+    // (what the materials make of it: walls, rods, smooth surfaces; else its own mesh)
+    let m = o.shown();
+    fnv(&mut h, m.positions.len() as u64);
+    fnv(&mut h, m.faces.len() as u64);
+    for p in &m.positions {
         fnv(&mut h, p[0].to_bits() ^ p[1].to_bits().rotate_left(21) ^ p[2].to_bits().rotate_left(42));
     }
-    for f in &o.mesh.faces {
+    for f in &m.faces {
         fnv(&mut h, f.v.len() as u64 ^ f.mat.as_ref().map(|s| s.as_ptr() as u64).unwrap_or(1) ^ f.color.as_ref().map(|s| s.as_ptr() as u64 + s.len() as u64).unwrap_or(2).rotate_left(17));
     }
     fnv(&mut h, (o.emit_k * 1000.0) as u64);
@@ -363,7 +365,7 @@ impl Renderer {
             g.solid = verts.1;
             g.clear = verts.2;
             g.lines = verts.3;
-            g.center = o.mesh.bounds().center;
+            g.center = o.shown().bounds().center;
             unsafe {
                 (self.gl.glBindBuffer)(gl::ARRAY_BUFFER, g.vbo);
                 (self.gl.glBufferData)(gl::ARRAY_BUFFER, (verts.0.len() * std::mem::size_of::<Vert>()) as isize, verts.0.as_ptr() as *const c_void, gl::STATIC_DRAW);
@@ -375,7 +377,7 @@ impl Renderer {
     /// (its SMOOTH switch, on by default): at each corner the faces meeting there within 40° (less for a hard material:
     /// soft) are averaged by their area, so curved surfaces shade smoothly and edges stay sharp.
     fn object_verts(&self, o: &spi3derr::scene::Object, pal: &HashMap<String, Material>) -> (Vec<Vert>, i32, i32, i32) {
-        let m = &o.mesh;
+        let m = o.shown();
         let (mut solid, mut clear, mut lines) = (vec![], vec![], vec![]);
         let rel = |p: V3| [(p[0] - self.origin[0]) as f32, (p[1] - self.origin[1]) as f32, (p[2] - self.origin[2]) as f32];
         struct Surf {
@@ -631,7 +633,7 @@ impl Renderer {
             }
             let hidden = |i: usize| look.hidden.get(i).copied().unwrap_or(false);
             let fog_cut = if look.fog > 0.0 { look.fog * 1.2 } else { f64::INFINITY };
-            let seen = |o: &ObjGpu, i: usize| !hidden(i) && len(sub(o.center, cam.eye)) - app.scene.objects.get(i).map(|x| x.mesh.bounds().radius).unwrap_or(0.0) <= fog_cut;
+            let seen = |o: &ObjGpu, i: usize| !hidden(i) && len(sub(o.center, cam.eye)) - app.scene.objects.get(i).map(|x| x.shown().bounds().radius).unwrap_or(0.0) <= fog_cut;
             for (i, o) in self.objs.iter().enumerate() {
                 if o.solid == 0 || !seen(o, i) {
                     continue;

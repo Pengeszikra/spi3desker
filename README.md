@@ -16,6 +16,11 @@ spi3desker my.3draft --do "/fog 2k; /bg dusk"
 
 The window starts with Spider Paint's **HUD** (spi3derr's `/hud`): two sticks at the bottom (W A S D; R F and the turn) that fly by levels as a controller's, the round keys between them (esc U tab V Q 0 t spc), zen and enter at the top right, the modes that are on as letters on colours, the first materials on the right. `/hud off` (or `--no-hud`) hides it. **V V** (or `/vv`) is Spider Paint's vector sketch: a left drag draws on an object or on a virtual sphere round it, a click inside a closed shape fills it with quads, Enter keeps it.
 
+**Walls, rods, smooth surfaces, words** (through spi3derr 26.12.23001): the chosen material can make walls, rods and balls
+(`/thick 2cm`), beams (`/frame`), a melted body (`/organic`) or a smooth surface (`/curve`) of a simple mesh, `/mat none` leaves
+a face out, `/bake` makes plain faces of it, **N N** puts down solid letters, `/rename` names. **G** is the gizmo now, **G G** the
+free move, `/walk` (`. .`) the walk and `/stand` only stands.
+
 **The 3Draft scene file v3** (through spi3derr 26.12.20001): scenes load in v1, v2 and v3 and are saved as v3, spider-paint's compact form (every material once per mesh, faces as point-index lists; about a third to a half of the old size); `spi3derr --pack` rewrites old files.
 
 **Groups and the free gizmo** (through spi3derr 26.12.16001): Ctrl+G (`/group name`) makes one object of what is
@@ -25,13 +30,13 @@ standing on the surface and a **free** one (six arrows along the model's own axe
 turn + size, [X] [Y] [Z], [+] a copy); a gizmo's help is one line at the top in the middle. VV fills what is closed to the
 eye at every size, with straight lines too. The MCP has `group`, `ungroup` and `instance`.
 
-**From Spider-Diorama** (through spi3derr): the **gg gizmo** (G G on a model: drag the ring to turn it round its up, the
+**From Spider-Diorama** (through spi3derr): the **gizmo** (G on a model: drag the ring to turn it round its up, the
 arrows to move it along the surface with its foot following the ground, the dot to slide it, ▲ ▼ to size it, the top
 arrows to lean it; Alt + drag drags a copy, Ctrl+D puts one beside it), the **blade** (Y Y: a katana on the surface under
 the pointer, `,` `<` `>` turn it, `.` cuts the model along its plane and the smaller part goes), **Ctrl+B** bevel in the
 edit mode (with Spider Paint's fixes for concave corners, flat lines and mixed points), **Ctrl+D** in the edit mode
-doubles the selection, `/stand` or `. .` to stand on the surface and walk (W S A D, Esc), `.` in VV fills under the
-pointer and a kept fill gets a **height handle** (drag its knob to push it out into a solid), the HUD's **gg**, **c+D**
+doubles the selection, `/walk` or `. .` to stand on the surface and walk (W S A D, Esc), `.` in VV fills under the
+pointer and a kept fill gets a **height handle** (drag its knob to push it out into a solid), the HUD's **G**, **c+D**
 (alt while the gizmo is on), **YY** and **.** keys, a see-through **steering wheel** on the HUD while driving, `/lock`
 and `/unlock`. The arrows are W A S D everywhere, in the edit mode too (no Shift needed to fly there).
 
