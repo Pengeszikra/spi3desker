@@ -1,9 +1,9 @@
 [package]
 name = "spi3desker"
 # the 3Draft / Spider-Paint date scheme (YY.M.DNNN): 26.12.1007 = 26.12.1.007
-version = "26.12.23001"
+version = "26.12.25001"
 edition = "2021"
-description = "spi3der's 3D workshop as a desktop window: the workshop of spi3derr drawn on the GPU (OpenGL), Rust with nothing but the standard library"
+description = "Obsolete: use spi3derr --desk. spi3der's 3D workshop as a desktop window: the workshop of spi3derr drawn on the GPU (OpenGL), Rust with nothing but the standard library"
 license = "MIT"
 authors = ["Vívó Péter"]
 repository = "https://github.com/Pengeszikra/spi3desker"
