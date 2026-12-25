@@ -1,5 +1,15 @@
 # spi3desker
 
+> **Obsolete.** spi3desker is now part of [spi3derr](https://github.com/Pengeszikra/spi3derr) (26.12.25001 or newer):
+> **`spi3derr --desk`** opens the same window, with the same options (`--size`, `--do`, `--cam`, `--shot`, `--no-hud`).
+> This repository gets no more updates.
+>
+> ```sh
+> cargo install spi3derr
+> spi3derr --desk bridge        # was: spi3desker bridge
+> cargo uninstall spi3desker    # the old program is no longer needed
+> ```
+
 Spider Paint's 3D workshop as a **desktop window**, in Rust with nothing but the standard library: the workshop of
 [spi3derr](https://github.com/Pengeszikra/spi3derr) (the same keys, `/commands`, help, store, stories, car and MCP), with the
 picture drawn on the **GPU** (OpenGL 3.3 core). There is no more UI than the terminal program has: the status line, the
